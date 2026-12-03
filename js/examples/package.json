@@ -4,7 +4,9 @@
   "scripts": {
     "compress:bulk": "node node/examplecompressbulk.js",
     "compress:bulk:dry": "node node/examplecompressbulk.js --dry-run",
-    "react:demo": "node react/usage.js"
+    "react:demo": "node react/usage.js",
+    "react:browser": "vite react/demo",
+    "react:browser:build": "vite build react/demo"
   },
   "dependencies": {
     "buffer": "^6.0.3",
@@ -16,5 +18,10 @@
     "react": "^18.0.0",
     "react-test-renderer": "^18.3.1",
     "ws": "^8.21.3"
+  },
+  "devDependencies": {
+    "react-dom": "^18.3.1",
+    "vite": "^8.4.1",
+    "vite-plugin-commonjs": "^0.10.4"
   }
 }

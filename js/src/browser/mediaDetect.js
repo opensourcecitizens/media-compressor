@@ -112,8 +112,8 @@
   global.MediaDetect = MediaDetect;
 
   // Also exported via module.exports (in addition to, not instead of, the
-  // window global above) so bundler-based code — e.g. src/react's
-  // ImageViewer — can `require`/`import` this file directly instead of
+  // window global above) so bundler-based code — e.g. examples/react's
+  // MediaViewer — can `require`/`import` this file directly instead of
   // depending on load order and a shared global. The *.html seed tools
   // still load this as a plain <script src> global; this branch is a
   // no-op there (no `module` global exists in that context).

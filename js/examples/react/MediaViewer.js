@@ -1,6 +1,6 @@
 'use strict';
 
-// examples/react/ImageViewer.js — EXAMPLE code: one way to build a React
+// examples/react/MediaViewer.js — EXAMPLE code: one way to build a React
 // component on top of media-compressor-js, not a module the package
 // itself ships or exports. Ported from a Next.js app's web/components/
 // ImageViewer.js (itself ported from mobile/components/ImageHandler.js's
@@ -94,7 +94,7 @@ function useCidMedia(id, fetchMedia) {
  * inline in JSX — a new function identity every render would otherwise
  * re-fetch every render.
  */
-function ImageViewer({ imageCid, url, className, alt = '', fetchMedia }) {
+function MediaViewer({ imageCid, url, className, alt = '', fetchMedia }) {
   // A directly-supplied `url` needs no fetch - render it straight away and
   // skip the CID hook/effect entirely.
   const cidMedia = useCidMedia(url ? null : imageCid, fetchMedia);
@@ -117,5 +117,5 @@ function ImageViewer({ imageCid, url, className, alt = '', fetchMedia }) {
   return React.createElement('img', { src: mediaUrl, alt, className });
 }
 
-module.exports = ImageViewer;
-module.exports.default = ImageViewer;
+module.exports = MediaViewer;
+module.exports.default = MediaViewer;

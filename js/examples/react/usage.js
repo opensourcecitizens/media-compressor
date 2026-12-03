@@ -1,15 +1,15 @@
 'use strict';
 
-// examples/react/usage.js — runnable demonstration of ImageViewer.js's
+// examples/react/usage.js — runnable demonstration of MediaViewer.js's
 // three usage patterns. `node usage.js` (or `npm run react:demo` from
 // examples/) renders each with react-test-renderer and prints what came
 // out — this is checked, not just described: a README's code snippets
 // would never actually execute, this does.
 //
-// react-test-renderer stands in for a browser here on purpose: ImageViewer
+// react-test-renderer stands in for a browser here on purpose: MediaViewer
 // is meant for a real app's bundler/DOM, and this package has no build
 // step or DOM of its own to render into. It's the same tool used to
-// verify ImageViewer/fetchers.js while building them (see git history) —
+// verify MediaViewer/fetchers.js while building them (see git history) —
 // using it here as the usage example keeps "how it's shown to work" and
 // "how it's proven to work" the same code path, rather than a second,
 // unverified description of the first.
@@ -17,7 +17,7 @@
 const React = require('react');
 const { act } = require('react-test-renderer');
 const TestRenderer = require('react-test-renderer');
-const ImageViewer = require('./ImageViewer');
+const MediaViewer = require('./MediaViewer');
 const { createHttpFetcher, createWsFetcher } = require('./fetchers');
 
 function printRendered(label, renderer) {
@@ -26,18 +26,18 @@ function printRendered(label, renderer) {
 }
 
 // 1. Directly-supplied `url` — the simplest case. No `fetchMedia` needed
-//    at all; ImageViewer renders it immediately, skipping the fetch path
+//    at all; MediaViewer renders it immediately, skipping the fetch path
 //    entirely. Use this when you already have a URL (e.g. the result of
 //    your own upload call) and don't need to resolve a CID.
 async function demoDirectUrl() {
   let renderer;
   await act(async () => {
-    renderer = TestRenderer.create(React.createElement(ImageViewer, { url: 'https://example.com/already-have-this.jpg', alt: 'example' }));
+    renderer = TestRenderer.create(React.createElement(MediaViewer, { url: 'https://example.com/already-have-this.jpg', alt: 'example' }));
   });
   printRendered('[1. direct url]', renderer);
 }
 
-// 2. A from-scratch `fetchMedia` — the extension point. ImageViewer knows
+// 2. A from-scratch `fetchMedia` — the extension point. MediaViewer knows
 //    nothing about ws/http/IPFS; `fetchMedia` is the entire contract:
 //    (id, { onBytes, onError }) => cancelFn. Here it's a fake in-memory
 //    source, to show that any byte source works, not just the two
@@ -53,7 +53,7 @@ async function demoCustomFetchMedia() {
 
   let renderer;
   await act(async () => {
-    renderer = TestRenderer.create(React.createElement(ImageViewer, { imageCid: 'my-custom-id', fetchMedia }));
+    renderer = TestRenderer.create(React.createElement(MediaViewer, { imageCid: 'my-custom-id', fetchMedia }));
   });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 10)); // let the effect's onBytes land
@@ -81,7 +81,7 @@ async function demoHttpFetcher() {
 
   let renderer;
   await act(async () => {
-    renderer = TestRenderer.create(React.createElement(ImageViewer, { imageCid: 'QmExampleCid', fetchMedia }));
+    renderer = TestRenderer.create(React.createElement(MediaViewer, { imageCid: 'QmExampleCid', fetchMedia }));
   });
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -92,7 +92,7 @@ async function demoHttpFetcher() {
 // createWsFetcher follows the same pattern as createHttpFetcher above,
 // just with { wsUrl, jwtToken, hostname } instead of { httpUrl, jwtToken,
 // hostname } — omitted here since it needs a WebSocket, not fetch, to
-// fake convincingly; see ImageViewer's own test history for that version.
+// fake convincingly; see MediaViewer's own test history for that version.
 void createWsFetcher;
 
 (async () => {

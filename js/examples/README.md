@@ -22,7 +22,7 @@ npm install
   - `uploadipfs.html` — upload a file as-is.
   - `uploadipfs_compression.html` — like the above, but compresses client-side first via `media-compressor`'s browser `imageCompressor`/`videoCompressor` before uploading.
 - **`lib/connectors/`** — the `IpfsConnector` classes (`ipfsconnector_ws.js`/`ipfsconnector_http.js`) the `html/` pages load for proxy I/O. See its own [README](lib/connectors/README.md).
-- **`react/`** — an example React component (`ImageViewer`) built on `media-compressor`'s browser `mediaDetect` module — example code, not something the package itself ships. See its own [README](react/README.md); run `npm run react:demo` for a verified-working demonstration.
+- **`react/`** — example React components (`MediaViewer`, `MediaUploader`) built on `media-compressor`'s browser modules — example code, not something the package itself ships. See its own [README](react/README.md); run `npm run react:demo` for the Node check of `MediaViewer`, or `npm run react:browser` for a Vite browser demo of both, with stubbed uploads by default.
 - **`samples/`** — real sample media (`elkmoon.mp4`, `testImage.jpeg`) the `node/` scripts' default `--in` resolves to.
 
 ## A note on what's *not* interchangeable

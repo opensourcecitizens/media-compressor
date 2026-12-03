@@ -1,10 +1,14 @@
 'use strict';
 
-const ImageViewer = require('./ImageViewer');
-const { createWsFetcher, createHttpFetcher } = require('./fetchers');
+const MediaViewer = require('./MediaViewer');
+const MediaUploader = require('./MediaUploader');
+const { createWsFetcher, createHttpFetcher, createWsUploader, createHttpUploader } = require('./fetchers');
 
 module.exports = {
-  ImageViewer,
+  MediaViewer,
+  MediaUploader,
   createWsFetcher,
   createHttpFetcher,
+  createWsUploader,
+  createHttpUploader,
 };
