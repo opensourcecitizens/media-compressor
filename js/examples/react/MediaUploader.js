@@ -16,14 +16,14 @@
 // preview through MediaViewer's `fetchMedia` prop), and the compressors
 // come from the media-compressor-js package itself.
 //
-// media-compressor/browser/{imageCompressor,videoCompressor} are IIFEs
-// with no module.exports: in a browser they attach
-// window.BrowserImageCompressor / window.BrowserVideoCompressor, and under
-// a CommonJS loader with no `window` they attach to the module's `this`
-// (= module.exports). They're required lazily from event handlers (so
-// nothing touches the DOM during SSR/import) and read from whichever of
-// the two they landed on. Requiring them is cheap — videoCompressor only
-// pulls ffmpeg.wasm (~30MB) from a CDN on the first compress().
+// media-compressor/browser/{imageCompressor,videoCompressor} export
+// { BrowserImageCompressor } / { BrowserVideoCompressor } via
+// module.exports (and also set the window globals of the same names).
+// They're required lazily from event handlers so nothing touches the DOM
+// during SSR/import. The window fallback below covers media-compressor-js
+// 0.0.1, whose compressors only set the globals. Requiring them is cheap —
+// videoCompressor only pulls ffmpeg.wasm (~30MB) from a CDN on the first
+// compress().
 
 const React = require('react');
 const { useCallback, useEffect, useRef, useState } = React;

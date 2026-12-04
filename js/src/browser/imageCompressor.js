@@ -27,7 +27,8 @@
 //
 // Plain <script src> global (window.BrowserImageCompressor) — see
 // mediaDetect.js's header for why there's no module system in this
-// directory.
+// directory — plus module.exports = { BrowserImageCompressor } for bundlers (see
+// the bottom of this file).
 
 (function (global) {
   const SKIP_MIME_TYPES = { 'image/gif': true, 'image/webp': true };
@@ -150,5 +151,13 @@
     return { blob: encoded.blob, mime: encoded.mime, width: width, height: height, skipped: false, reason: null };
   }
 
-  global.BrowserImageCompressor = { compress: compress };
+  const BrowserImageCompressor = { compress: compress };
+  global.BrowserImageCompressor = BrowserImageCompressor;
+
+  // Also exported via module.exports, as { BrowserImageCompressor }, for
+  // bundler-based code — same reasoning as mediaDetect.js's export. A
+  // no-op when loaded as a plain <script src>.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { BrowserImageCompressor: BrowserImageCompressor };
+  }
 })(typeof window !== 'undefined' ? window : this);

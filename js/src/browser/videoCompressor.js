@@ -29,7 +29,8 @@
 //
 // Plain <script src> global (window.BrowserVideoCompressor) — see
 // mediaDetect.js's header for why there's no module system in this
-// directory.
+// directory — plus module.exports = { BrowserVideoCompressor } for bundlers (see
+// the bottom of this file).
 
 (function (global) {
   // @ffmpeg/ffmpeg is pinned to 0.12.10 specifically, not just "whatever's
@@ -260,5 +261,13 @@
     }
   }
 
-  global.BrowserVideoCompressor = { probe: probe, compress: compress };
+  const BrowserVideoCompressor = { probe: probe, compress: compress };
+  global.BrowserVideoCompressor = BrowserVideoCompressor;
+
+  // Also exported via module.exports, as { BrowserVideoCompressor }, for
+  // bundler-based code — same reasoning as mediaDetect.js's export. A
+  // no-op when loaded as a plain <script src>.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { BrowserVideoCompressor: BrowserVideoCompressor };
+  }
 })(typeof window !== 'undefined' ? window : this);

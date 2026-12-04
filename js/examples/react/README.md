@@ -25,7 +25,8 @@ To use a real IPFS proxy instead, copy `demo/.env.example` to `demo/.env.local` 
 
 Notes:
 - Video compression downloads ffmpeg.wasm (~30MB) from unpkg on the first video, so that path needs internet access.
-- The components here are CommonJS so `usage.js` can run under plain `node`. The demo uses `vite-plugin-commonjs` in dev for that, and `demo/shims/` to read the browser compressors' `window` globals, because those scripts export nothing for a bundler to import.
+- The components here are CommonJS so `usage.js` can run under plain `node`. The demo uses `vite-plugin-commonjs` in dev for that.
+- The demo's Vite config points `media-compressor/browser/*` at this repo's `js/src/browser/`, not the npm-installed package, so it always runs your local browser modules. The rest of `examples/` (including `npm run react:demo`) still uses the npm package.
 
 ## Files
 
