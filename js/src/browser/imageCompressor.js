@@ -33,12 +33,41 @@
 (function (global) {
   const SKIP_MIME_TYPES = { 'image/gif': true, 'image/webp': true };
 
-  function scaleDimensions(width, height, maxDim) {
-    if (!maxDim || (width <= maxDim && height <= maxDim)) return { width, height };
-    const scale = maxDim / Math.max(width, height);
+  const DEFAULT_MAX_DIM = 1920;
+
+  function positiveNumberOrNull(value, name) {
+    if (value == null) return null;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new TypeError(name + ' must be a positive number, got ' + JSON.stringify(value));
+    }
+    return value;
+  }
+
+  // The box the output must fit inside. maxWidth/maxHeight set each side;
+  // maxDim is shorthand for both and fills in whichever side isn't given.
+  // With none of the three given, both sides default to 1920.
+  function resolveBox(opts) {
+    const maxWidth = positiveNumberOrNull(opts.maxWidth, 'maxWidth');
+    const maxHeight = positiveNumberOrNull(opts.maxHeight, 'maxHeight');
+    let maxDim = positiveNumberOrNull(opts.maxDim, 'maxDim');
+    if (maxDim == null && maxWidth == null && maxHeight == null) maxDim = DEFAULT_MAX_DIM;
     return {
-      width: Math.max(1, Math.round(width * scale)),
-      height: Math.max(1, Math.round(height * scale)),
+      maxWidth: maxWidth != null ? maxWidth : maxDim,
+      maxHeight: maxHeight != null ? maxHeight : maxDim,
+    };
+  }
+
+  // Fit width x height inside the box; never upscales, keeps the aspect ratio.
+  function scaleDimensions(width, height, box) {
+    const scale = Math.min(
+      1,
+      box.maxWidth != null ? box.maxWidth / width : 1,
+      box.maxHeight != null ? box.maxHeight / height : 1
+    );
+    if (scale >= 1) return { width, height };
+    return {
+      width: Math.max(1, Math.floor(width * scale)),
+      height: Math.max(1, Math.floor(height * scale)),
     };
   }
 
@@ -105,12 +134,16 @@
    *
    * opts: { quality=0.8 (Canvas toBlob's native 0–1 scale, not the Node
    *         lib's 0–100 -q:v scale — deliberately not translated, so this
-   *         reads like ordinary Canvas API code), maxDim=1920 }
+   *         reads like ordinary Canvas API code),
+   *         maxWidth, maxHeight   fit inside this box (either may be omitted)
+   *         maxDim                shorthand for both; maxWidth/maxHeight win.
+   *                               With none of the three: 1920 x 1920. }
+   * Never upscales; keeps the aspect ratio.
    */
   async function compress(file, opts) {
     opts = opts || {};
     const quality = opts.quality != null ? opts.quality : 0.8;
-    const maxDim = opts.maxDim || 1920;
+    const box = resolveBox(opts);
 
     const detected = await global.MediaDetect.detectFile(file);
     const mime = detected.mime || file.type || null;
@@ -133,7 +166,8 @@
     // DOM here, but naturalWidth is unambiguous regardless).
     const sourceWidth = bitmap.naturalWidth != null ? bitmap.naturalWidth : bitmap.width;
     const sourceHeight = bitmap.naturalHeight != null ? bitmap.naturalHeight : bitmap.height;
-    const { width, height } = scaleDimensions(sourceWidth, sourceHeight, maxDim);
+    const { width, height } = scaleDimensions(sourceWidth, sourceHeight, box);
+    const resized = width !== sourceWidth || height !== sourceHeight;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -144,7 +178,10 @@
 
     const encoded = await encodeCanvas(canvas, quality);
 
-    if (encoded.blob.size >= file.size) {
+    // Keeping the original is only an option when it already fits the box;
+    // a resized result is returned even if it's bigger, since the original
+    // would break the caller's size limit.
+    if (!resized && encoded.blob.size >= file.size) {
       return { blob: file, mime: mime, width: sourceWidth, height: sourceHeight, skipped: true, reason: 'compressed-not-smaller' };
     }
 

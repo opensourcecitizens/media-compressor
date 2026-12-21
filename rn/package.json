@@ -1,16 +1,26 @@
 {
   "name": "media-compressor-rn",
-  "version": "0.0.1",
+  "version": "0.0.2-beta.0",
   "description": "Image and video compression for React Native, built on the native module react-native-compressor.",
   "license": "MIT",
   "main": "src/index.js",
+  "scripts": {
+    "test": "node --test"
+  },
   "peerDependencies": {
     "react-native": "*",
     "react-native-compressor": "^2.0.0",
-    "react-native-nitro-modules": ">=0.35.0"
+    "react-native-nitro-modules": ">=0.35.0",
+    "react-native-media-toolkit": "^2.4.4"
+  },
+  "peerDependenciesMeta": {
+    "react-native-media-toolkit": {
+      "optional": true
+    }
   },
   "files": [
-    "src"
+    "src",
+    "CHANGELOG.md"
   ],
   "keywords": [
     "react-native",

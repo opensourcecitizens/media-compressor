@@ -6,9 +6,13 @@
     <body>
         <script>
             this.q = new IpfsConnector();
-            var RETRIEVE_IPFS_URL = 'http://localhost:9090/fs/retrieve'
+            var RETRIEVE_IPFS_URL = 'http://localhost:9090/fs/v1/retrieve'
+            // var HOST = "api.dev.microfrmr.com"
+            // blocked by cors rules
+            // var RETRIEVE_IPFS_URL = 'http://localhost:8980/fs/v1/retrieve'
+            // var RETRIEVE_IPFS_URL = 'http://192.168.90.208:89/fs/v1/retrieve'
+            var HOST = "api.staging.mtini.io";
             var JWT_ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6InVzZXJfMTIzNDUiLCJlbWFpbCI6ImFsZXhAZXhhbXBsZS5jb20iLCJwdWJsaWNLZXkiOiJldGNldGMiLCJyb2xlcyI6WyJ1c2VyIl0sImlhdCI6MTc4NTcxMzY3OSwiZXhwIjoxNzg4MzA1Njc5fQ.KW0hN8XpaoeKB7q9-DYPEhhkHMPyzHUIBrUZIWjAf1w"
-            var HOST = "api.dev.microfrmr.com"
 
             const handleBuffer = async (dat) => {
                 console.log('handleBuffer ',dat);

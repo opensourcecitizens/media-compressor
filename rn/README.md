@@ -10,6 +10,12 @@ npm install react-native-compressor react-native-nitro-modules
 
 Both are peer dependencies — `react-native-nitro-modules` is required by `react-native-compressor@2.x`'s native-module architecture (Nitro Modules), not optional.
 
+To trim over-long videos (`onTooLong: 'trim'`), also install the optional peer dependency `react-native-media-toolkit`:
+
+```
+npm install react-native-media-toolkit
+```
+
 ## Usage
 
 ```js
@@ -19,7 +25,19 @@ const info = await videoCompressor.probe(fileUri);
 const { outputUri } = await videoCompressor.compress(fileUri, info, { maxSize: 1080 });
 ```
 
-`example/` is a scaffolded Expo app with `react-native-compressor` installed, used to verify the wrapper's assumptions against the library's real source — not a finished demo UI.
+### Size and length limits
+
+Same options as `media-compressor-js`: `maxWidth`/`maxHeight` (fit inside a box, never upscale; images also take `maxDim`), and for video `maxDurationSec` with `onTooLong: 'reject'` (default, throws `VIDEO_TOO_LONG`) or `'trim'` (keeps the first `maxDurationSec` seconds; needs `react-native-media-toolkit`).
+
+```js
+const { outputUri, trimmed } = await videoCompressor.compress(fileUri, info, {
+  maxWidth: 1920, maxHeight: 1920, maxDurationSec: 30, onTooLong: 'trim',
+});
+```
+
+Full details, including how these map onto `react-native-compressor`'s own options, are in [CHANGELOG.md](CHANGELOG.md).
+
+`example/` is an Expo app that compresses a picked photo or video, then saves it on the phone or uploads it to the IPFS proxy, and retrieves uploads by CID. It runs this repo's `src/` (see its `metro.config.js`) and needs a development build (`npx expo run:android`), since `react-native-compressor` is a native module. Its API token, host and proxy URLs are read from `example/.env.local`, which git ignores: copy `example/.env.example` to it and fill it in. Saving to the phone works without it.
 
 ## Media compression: algorithms and strategies
 
@@ -33,13 +51,13 @@ Node's `js/src` compresses by shelling out to `ffmpeg`/`ffprobe` — real, open 
 
 Two compression modes:
 - **`auto`** — the library picks quality/dimensions itself, aiming for WhatsApp-equivalent output.
-- **`manual`** (what this wrapper uses) — explicit `maxWidth`/`maxHeight` (downscale boundaries) and `quality` (0–1 native scale, default 0.8; this wrapper accepts 0–100 like the Node path and converts). Output is JPEG or PNG only — no WebP support here, unlike the Node/browser paths.
+- **`manual`** (what this wrapper uses) — `maxWidth`/`maxHeight` (this wrapper turns its box into the fitted long edge, so images are never upscaled) and `quality` (0–1 native scale, default 0.8; this wrapper accepts 0–100 like the Node path and converts). Output is JPEG or PNG only — no WebP support here, unlike the Node/browser paths.
 
 Probing uses `getImageMetaData`, which reads real EXIF (dimensions, file size, GPS/orientation) rather than just decoding pixel dimensions — richer than what either the Node or browser path's `probe()` exposes for free, though this wrapper still reports `codec`/`isAnimated` as `null`: the library doesn't expose either.
 
 ### Video (`src/videoCompressor.js`)
 
-Same `auto`/`manual` split. `auto` (the library's default) picks bitrate and resolution heuristically; `manual` exposes `maxSize` (longest-edge pixels, library default 640 — notably smaller than the Node path's 1080 default) and `bitrate` directly. Two options with no Node-side equivalent: `stripAudio` (drop the audio track entirely) and `preserveMetadata` (keep or discard the source's GPS/creation-date metadata — the opposite default of the Node path, which always strips it).
+Same `auto`/`manual` split. `auto` (the library's default) picks bitrate heuristically; `manual` exposes `bitrate` directly. Both honour `maxSize` (longest-edge pixels, library default 640 — notably smaller than the Node path's 1080 default), which this wrapper also derives from `maxWidth`/`maxHeight`. Trimming isn't something the library can do; `onTooLong: 'trim'` uses `react-native-media-toolkit` for a passthrough cut first. Two options with no Node-side equivalent: `stripAudio` (drop the audio track entirely) and `preserveMetadata` (keep or discard the source's GPS/creation-date metadata — the opposite default of the Node path, which always strips it).
 
 Thumbnails use the library's own `createVideoThumbnail` — a native poster-frame extractor, not a seek-and-grab-one-frame ffmpeg call like the Node path. It always picks its own frame; there's no equivalent to the Node version's "~10% into the duration" seek control.
 

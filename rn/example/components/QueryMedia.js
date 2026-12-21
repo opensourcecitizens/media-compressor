@@ -11,29 +11,27 @@
 //     supports that natively, no extra dependency.
 //   - No built-in <video> element either. Native video players need a
 //     real file, not a data URI reliably, so video bytes are written to
-//     a temp file via expo-file-system first, then played from that
-//     file:// URI with expo-video's <VideoView>.
-//
-// Unverified like the rest of rn/: syntax-checked, never rendered on a
-// device/simulator — no RN runtime exists in this environment.
+//     a temp file via expo-file-system's File API first, then played from
+//     that file:// URI with expo-video's <VideoView>.
 
 import { useState, useCallback } from 'react';
 import { View, TextInput, Button, Text, Image, StyleSheet } from 'react-native';
-import * as FileSystem from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { detectMime } from 'media-compressor/browser/mediaDetect';
 import * as base64 from '../base64';
 import { createHttpFetcher, createWsFetcher } from '../transport';
-import { HTTP_RETRIEVE_URL, WS_RETRIEVE_URL, JWT_ACCESS_TOKEN, HOST } from '../config';
+import { HTTP_RETRIEVE_URL, WS_RETRIEVE_URL, JWT_ACCESS_TOKEN, HOST, missingConfig } from '../config';
 
 const httpFetch = createHttpFetcher({ httpUrl: HTTP_RETRIEVE_URL, jwtToken: JWT_ACCESS_TOKEN, hostname: HOST });
 const wsFetch = createWsFetcher({ wsUrl: WS_RETRIEVE_URL, jwtToken: JWT_ACCESS_TOKEN, hostname: HOST });
 
-const VIDEO_TMP_PATH = FileSystem.cacheDirectory + 'query-media-tmp.mp4';
+const videoTmpFile = new File(Paths.cache, 'query-media-tmp.mp4');
 
 export default function QueryMedia() {
   const [cid, setCid] = useState('');
   const [status, setStatus] = useState('idle'); // idle | loading | ready | error
+  const [errorText, setErrorText] = useState(null);
   const [imageUri, setImageUri] = useState(null);
   const [videoUri, setVideoUri] = useState(null);
   const [transport, setTransport] = useState('http'); // 'http' | 'ws'
@@ -44,6 +42,13 @@ export default function QueryMedia() {
 
   const runQuery = useCallback(async () => {
     if (!cid) return;
+    const notConfigured = missingConfig('retrieve', transport);
+    if (notConfigured) {
+      setErrorText(notConfigured);
+      setStatus('error');
+      return;
+    }
+    setErrorText(null);
     setStatus('loading');
     setImageUri(null);
     setVideoUri(null);
@@ -62,10 +67,8 @@ export default function QueryMedia() {
       }
 
       // video: write to a real file - see header comment for why.
-      await FileSystem.writeAsStringAsync(VIDEO_TMP_PATH, base64.encode(bytes), {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      setVideoUri(VIDEO_TMP_PATH);
+      await videoTmpFile.write(bytes);
+      setVideoUri(videoTmpFile.uri);
       setStatus('ready');
     };
 
@@ -86,7 +89,7 @@ export default function QueryMedia() {
       <Button title="Retrieve" onPress={runQuery} disabled={!cid} />
 
       {status === 'loading' && <Text>Retrieving media…</Text>}
-      {status === 'error' && <Text>Could not retrieve media</Text>}
+      {status === 'error' && <Text>{errorText || 'Could not retrieve media'}</Text>}
       {imageUri && <Image source={{ uri: imageUri }} style={styles.media} />}
       {videoUri && <VideoView player={player} style={styles.media} />}
     </View>

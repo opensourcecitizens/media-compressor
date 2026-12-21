@@ -4,12 +4,10 @@
 // Hand-rolled rather than relying on a global `btoa`/`atob`/`Buffer`:
 // none of those are guaranteed present in every RN/Hermes environment
 // without an extra polyfill, and this needs to work regardless of which
-// one a consuming app does or doesn't have. Used for:
-//   - encoding fetched bytes into a `data:<mime>;base64,...` URI (images
-//     render directly from one; see components/QueryMedia.js)
-//   - decoding a compressed file's base64 contents (read via
-//     expo-file-system) back into raw bytes before sending them as an
-//     upload body (see components/UploadMedia.js)
+// one a consuming app does or doesn't have. Used for encoding fetched
+// bytes into a `data:<mime>;base64,...` URI (images render directly from
+// one; see components/QueryMedia.js). decode() is no longer used here:
+// UploadMedia reads bytes directly with expo-file-system's File.bytes().
 
 const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 

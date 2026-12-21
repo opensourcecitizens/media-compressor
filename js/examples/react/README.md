@@ -19,6 +19,8 @@ npm run react:browser        # dev server on http://localhost:5173
 npm run react:browser:build  # production build into react/demo/dist/
 ```
 
+A settings panel at the top sets the image and video size box, the video length limit, and whether a too-long video is rejected or trimmed.
+
 By default it uploads to an **in-memory stub** (`demo/stubs.js`): nothing leaves the browser and no server is needed. Each upload gets a content-derived `stub-…` id and is re-fetched by that id through `MediaViewer`. Reloading the page clears it.
 
 To use a real IPFS proxy instead, copy `demo/.env.example` to `demo/.env.local` and set `VITE_IPFS_PERSIST_URL` and `VITE_IPFS_RETRIEVE_URL` (plus `VITE_IPFS_JWT` and `VITE_IPFS_HOSTNAME`). The demo then uses `createHttpUploader`/`createHttpFetcher`. The proxy must allow CORS from the dev server's origin.
@@ -31,7 +33,7 @@ Notes:
 ## Files
 
 - **`MediaViewer.js`** — the component. Resolves either a directly-supplied `url`, or an `imageCid` via a `fetchMedia` function, sniffs the result's magic bytes (via `media-compressor`'s `browser/mediaDetect`) to tell image from video, and renders it as a Blob object URL.
-- **`MediaUploader.js`** — picks an image/video, detects its type, rejects videos over `maxVideoDurationSec` (default 30), compresses with `media-compressor/browser/{imageCompressor,videoCompressor}`, uploads via an `uploadMedia(blob, { signal }) => Promise<cid>` prop, and previews the result with `MediaViewer` when `fetchMedia` is also given.
+- **`MediaUploader.js`** — picks an image/video, detects its type, rejects (or, with `onTooLong: 'trim'`, trims) videos over `videoOptions.maxDurationSec` (default 30), compresses with `media-compressor/browser/{imageCompressor,videoCompressor}`, uploads via an `uploadMedia(blob, { signal }) => Promise<cid>` prop, and previews the result with `MediaViewer` when `fetchMedia` is also given.
 - **`fetchers.js`** — `createWsFetcher`/`createHttpFetcher`, the two built-in `fetchMedia` implementations (mirroring `../lib/connectors`'s `IpfsConnector` ws/http protocols), plus `createWsUploader`/`createHttpUploader` for `MediaUploader`'s `uploadMedia`.
 - **`index.js`** — re-exports all of the above.
 - **`usage.js`** — the runnable Node demo (`npm run react:demo`).
@@ -82,6 +84,30 @@ React.createElement(MediaViewer, { url: uploadResult.url, alt: 'media' });
 | `fetchMedia` | `(id, { onBytes, onError }) => cancelFn` | Required whenever `imageCid` is used without `url`. |
 | `className` | `string` | Applied to the rendered `img`/`video`/placeholder `div`. |
 | `alt` | `string` | Passed through to `img`. |
+
+### `MediaUploader` props
+
+| Prop | Type | Notes |
+|---|---|---|
+| `uploadMedia` | `(blob, { signal }) => Promise<cid>` | Required. See `createWsUploader`/`createHttpUploader`. |
+| `fetchMedia` | as above | Optional; enables the preview of the uploaded CID. |
+| `onUploaded` | `(cid, { kind, mime, trimmed }) => void` | Optional. |
+| `imageOptions` | `object` | Merged over `{ quality: 0.8, maxDim: 1920 }`. Accepts `quality`, `maxWidth`, `maxHeight`, `maxDim`. |
+| `videoOptions` | `object` | Merged over `{ crf: 23, preset: 'veryfast', maxWidth: 1920, maxHeight: 1920, maxDurationSec: 30, onTooLong: 'reject' }`. Accepts those plus `onLog`. `maxDurationSec: null` removes the length limit. |
+| `maxVideoDurationSec` | `number` | Older spelling of `videoOptions.maxDurationSec`; still honored, `videoOptions` wins. |
+| `showPreview` | `boolean` | Default `true`. |
+| `className` | `string` | |
+
+```js
+React.createElement(MediaUploader, {
+  uploadMedia,
+  fetchMedia,
+  imageOptions: { maxWidth: 1280, maxHeight: 1280 },
+  videoOptions: { maxHeight: 720, maxDurationSec: 15, onTooLong: 'trim' },
+});
+```
+
+Pass stable objects (module-level or `useMemo`) so the component's callbacks aren't rebuilt every render. Size limits and trimming need the compressors from this repo's `js/src` (the browser demo uses them); `media-compressor-js@0.0.1` only knows `maxDim`/`maxHeight`, though rejecting over-long videos works with it because the component checks length itself.
 
 ### No JSX
 

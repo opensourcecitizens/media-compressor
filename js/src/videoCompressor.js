@@ -138,7 +138,56 @@ async function probe(filePath, { ffprobeBin = 'ffprobe', timeoutMs = 30000 } = {
   };
 }
 
-function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
+const ON_TOO_LONG = ['reject', 'trim'];
+
+function positiveNumberOrNull(value, name) {
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`${name} must be a positive number, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+function tooLongError(durationSec, maxDurationSec) {
+  const error = new Error(`video is ${durationSec.toFixed(1)}s, over the ${maxDurationSec}s limit`);
+  error.code = 'VIDEO_TOO_LONG';
+  error.durationSec = durationSec;
+  error.maxDurationSec = maxDurationSec;
+  return error;
+}
+
+/**
+ * Applies opts.maxDurationSec / opts.onTooLong to probeInfo.durationSec.
+ * Returns the number of seconds to trim to, or null for "encode it all".
+ * Throws a VIDEO_TOO_LONG error when the policy is 'reject' (the default):
+ * the caller gets nothing to upload rather than the full-length original.
+ */
+function resolveTrim(probeInfo, opts) {
+  const maxDurationSec = positiveNumberOrNull(opts.maxDurationSec, 'maxDurationSec');
+  const onTooLong = opts.onTooLong || 'reject';
+  if (!ON_TOO_LONG.includes(onTooLong)) {
+    throw new TypeError(`onTooLong must be one of ${ON_TOO_LONG.join(', ')}, got ${JSON.stringify(onTooLong)}`);
+  }
+  if (maxDurationSec == null || !(probeInfo.durationSec > maxDurationSec)) return null;
+  if (onTooLong === 'reject') throw tooLongError(probeInfo.durationSec, maxDurationSec);
+  return maxDurationSec;
+}
+
+/**
+ * Fit-inside-a-box downscale: never upscales, keeps the aspect ratio, and
+ * rounds to even dimensions (libx264 + yuv420p rejects odd ones). Applied
+ * after ffmpeg's autorotation, so limits mean the displayed orientation:
+ * a portrait phone video is limited by its displayed height, not its
+ * stored one. Either limit may be omitted.
+ */
+function scaleFilter(maxWidth, maxHeight) {
+  if (maxWidth == null && maxHeight == null) return null;
+  const w = maxWidth != null ? `min(iw,${Math.floor(maxWidth)})` : 'iw';
+  const h = maxHeight != null ? `min(ih,${Math.floor(maxHeight)})` : 'ih';
+  return `scale='${w}':'${h}':force_original_aspect_ratio=decrease:force_divisible_by=2`;
+}
+
+function buildEncodeArgs(inputPath, outputPath, probeInfo, opts, trimToSec) {
   const args = ['-hide_banner', '-y', '-i', inputPath];
 
   // Best-effort determinism: strip metadata that varies run-to-run
@@ -150,9 +199,15 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
 
   if (opts.deterministic) args.push('-threads', '1');
 
-  if (opts.maxHeight && probeInfo.height > opts.maxHeight) {
-    args.push('-vf', `scale=-2:${opts.maxHeight}`);
-  }
+  const filter = scaleFilter(
+    positiveNumberOrNull(opts.maxWidth, 'maxWidth'),
+    positiveNumberOrNull(opts.maxHeight, 'maxHeight')
+  );
+  if (filter) args.push('-vf', filter);
+
+  // Output-side -t: ffmpeg stops reading and encoding at this point, so a
+  // trim costs less than a full encode, not more.
+  if (trimToSec != null) args.push('-t', String(trimToSec));
 
   args.push(
     '-c:v', 'libx264',
@@ -175,14 +230,27 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
 
 /**
  * Encodes inputPath -> outputPath (always .mp4). probeInfo must come from
- * probe() — height/hasAudio drive the scale filter and audio codec choice.
- * opts: { ffmpegBin, timeoutMs, crf, preset, maxHeight, deterministic }
+ * probe() — durationSec/hasAudio drive the length check and audio codec.
+ * opts: { ffmpegBin, timeoutMs, crf, preset, deterministic,
+ *         maxWidth, maxHeight     fit inside this box (either may be
+ *                                 omitted); never upscales
+ *         maxDurationSec          length limit in seconds
+ *         onTooLong='reject'      'reject': throw an Error with
+ *                                 code 'VIDEO_TOO_LONG' before encoding;
+ *                                 'trim': keep the first maxDurationSec }
+ * Resolves { trimmed, durationSec } — durationSec is the output's length
+ * (the trim point when trimmed, otherwise the source's).
  */
 async function compress(inputPath, outputPath, probeInfo, opts = {}) {
   console.log('compress called ...')
-  await runCommand(opts.ffmpegBin || 'ffmpeg', buildEncodeArgs(inputPath, outputPath, probeInfo, opts), {
+  const trimToSec = resolveTrim(probeInfo, opts);
+  await runCommand(opts.ffmpegBin || 'ffmpeg', buildEncodeArgs(inputPath, outputPath, probeInfo, opts, trimToSec), {
     timeoutMs: opts.timeoutMs || 600000,
   });
+  return {
+    trimmed: trimToSec != null,
+    durationSec: trimToSec != null ? trimToSec : probeInfo.durationSec,
+  };
 }
 
 /**
