@@ -26,6 +26,7 @@
 
 const { Image, getImageMetaData } = require('react-native-compressor');
 const { resolveBox, hasDimensions, fittedLongEdge } = require('./limits');
+const { resolveFileSystem, stripFile } = require('./stripMetadata');
 
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff']);
 
@@ -67,14 +68,26 @@ function isQuarterTurn(orientation) {
  *                               omitted), as displayed (EXIF orientation
  *                               applied); never upscales
  *         maxDim                shorthand for both; maxWidth/maxHeight win.
- *                               With none of the three: 1920 x 1920. }
+ *                               With none of the three: 1920 x 1920.
+ *         stripMetadata=true    remove EXIF (incl. GPS), XMP and comments
+ *                               from the output; orientation and colour
+ *                               profile are kept. Needs file access: see
+ *                               stripMetadata.js. false leaves the EXIF
+ *                               react-native-compressor copies from the
+ *                               source, GPS included.
+ *         fileSystem            { readBytes(uri), writeBytes(uri, bytes) },
+ *                               used instead of expo-file-system }
  * probeInfo (from probe()) supplies the source size; it's probed here if
  * omitted. Without a readable size (no EXIF dimensions), the box's
  * smaller side is passed to the library as before, which can upscale.
- * Returns { outputUri }.
+ * Returns { outputUri, metadataStripped }.
  */
 async function compress(inputUri, probeInfo, opts = {}) {
   const box = resolveBox(opts, DEFAULT_MAX_DIM);
+  const stripMetadata = opts.stripMetadata !== false;
+  // Before any native work: no file access means no compression, rather
+  // than an output that still carries the source's GPS.
+  const fileSystem = stripMetadata ? resolveFileSystem(opts) : null;
 
   let info = probeInfo;
   if (!info || !hasDimensions(info.width, info.height)) {
@@ -99,7 +112,8 @@ async function compress(inputUri, probeInfo, opts = {}) {
     quality: (opts.quality != null ? opts.quality : 80) / 100,
     output: opts.output || 'jpg',
   });
-  return { outputUri };
+  const metadataStripped = stripMetadata ? await stripFile(outputUri, fileSystem) : false;
+  return { outputUri, metadataStripped };
 }
 
 /**
@@ -114,6 +128,8 @@ async function extractThumbnail(inputUri, probeInfo, opts = {}) {
     maxHeight: opts.maxHeight,
     quality: opts.quality != null ? opts.quality : 60,
     output: opts.output,
+    stripMetadata: opts.stripMetadata,
+    fileSystem: opts.fileSystem,
   });
 }
 

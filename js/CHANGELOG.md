@@ -2,6 +2,27 @@
 
 All notable changes to `media-compressor-js`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- **Metadata is removed everywhere by default**, including the browser paths that used to return the original file untouched. Opt out with `stripMetadata: false` (all four compressors).
+  - Browser image: whenever the original is returned (animated GIF, any WebP, decode failure, or re-encoding didn't make it smaller), its metadata is removed from the bytes first, without re-encoding. Re-encoded images already had none.
+  - Browser video: when the original is returned because the encode wasn't smaller, it's re-packaged (`-c copy`, no re-encode) without metadata. Chapters are dropped along with the rest (`-map_chapters -1`).
+  - Node video: chapters are dropped too; `extractThumbnail` passes `-map_metadata -1`.
+  - The browser image result's `reason` is unchanged, but `blob` is no longer the original `File` object when metadata was removed: it's a new `Blob` with the cleaned bytes.
+
+### Added
+
+- **`src/browser/metadataStripper.js`** (`media-compressor-js/browser/metadataStripper`): removes EXIF (incl. GPS), XMP, IPTC, comments, text chunks and data appended after a JPEG's end marker (phone gain maps and depth images carry their own EXIF) from JPEG, PNG, WebP and GIF bytes, without re-encoding. Kept, because removing them changes how the image displays: orientation (rewritten as a minimal EXIF block), colour profile, JFIF/Adobe headers, GIF looping and APNG/WebP animation. Other formats are returned unchanged with `stripped: false`. Plain HTML pages must load it before `imageCompressor.js`, which throws `METADATA_STRIPPER_MISSING` without it unless `stripMetadata: false`.
+- **`metadataStripped`** on every compressor result. In the browser it's `false` for an original in a format the stripper can't clean (e.g. HEIC), whose metadata, GPS included, is still there.
+- Tests: `test/metadata.test.js`. Stripped JPEG, PNG, WebP and GIF files must decode to exactly the same pixels as their sources.
+
+### Examples
+
+- `MediaUploader`'s result line says whether metadata was removed, and no longer calls a returned original "unchanged".
+- `html/uploadipfs_compression.html` loads `metadataStripper.js`.
+
 ## [0.0.2-beta.0] - 2026-12-20 (prerelease, npm tag `beta`)
 
 Changes since the published `0.0.1`.

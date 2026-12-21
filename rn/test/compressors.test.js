@@ -8,17 +8,50 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const Module = require('node:module');
+
+// A JPEG-shaped file carrying GPS: SOI, APP1 Exif (IFD0 -> GPS IFD with a
+// latitude), a comment, a scan, EOI. Enough for metadataStripper.js,
+// which rebuilds files from their segments without decoding pixels.
+function gpsJpeg() {
+  const tiff = Buffer.from([
+    0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+    0x00, 0x01, 0x88, 0x25, 0x00, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1a, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const exif = Buffer.concat([Buffer.from('Exif\0\0', 'binary'), tiff]);
+  const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (exif.length + 2) >> 8, (exif.length + 2) & 0xff]), exif]);
+  const com = Buffer.concat([Buffer.from([0xff, 0xfe, 0x00, 0x07]), Buffer.from('hello')]);
+  const sos = Buffer.from([0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x12, 0x34, 0xff, 0x00, 0x56]);
+  return new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xd8]), app1, com, sos, Buffer.from([0xff, 0xd9])]));
+}
+const hasGps = (bytes) => Buffer.from(bytes).includes(Buffer.from([0x88, 0x25]));
 
 const calls = [];
 const fake = {
   imageMeta: { ImageWidth: 4000, ImageHeight: 3000, Orientation: 1, size: 1000 },
   videoMeta: { width: 1920, height: 1080, duration: 12, size: 5000 },
   toolkitInstalled: true,
+  expoFsInstalled: true,
 };
+// In-memory stand-in for expo-file-system's File class.
+const files = new Map();
+class FakeFile {
+  constructor(uri) { this.uri = uri; }
+  async bytes() { calls.push(['File.bytes', this.uri]); return files.get(this.uri); }
+  async write(bytes) { calls.push(['File.write', this.uri]); files.set(this.uri, Uint8Array.from(bytes)); }
+}
 
 const fakeCompressor = {
-  Image: { compress: async (uri, opts) => (calls.push(['Image.compress', uri, opts]), 'file:///out.jpg') },
+  Image: {
+    compress: async (uri, opts) => {
+      calls.push(['Image.compress', uri, opts]);
+      files.set('file:///out.jpg', gpsJpeg()); // the library copies the source's EXIF, GPS included
+      return 'file:///out.jpg';
+    },
+  },
   Video: { compress: async (uri, opts) => (calls.push(['Video.compress', uri, opts]), 'file:///out.mp4') },
   getImageMetaData: async (uri) => (calls.push(['getImageMetaData', uri]), fake.imageMeta),
   getVideoMetaData: async (uri) => (calls.push(['getVideoMetaData', uri]), fake.videoMeta),
@@ -41,6 +74,14 @@ Module._load = function (request, ...rest) {
     }
     return fakeToolkit;
   }
+  if (request === 'expo-file-system') {
+    if (!fake.expoFsInstalled) {
+      const err = new Error("Cannot find module 'expo-file-system'");
+      err.code = 'MODULE_NOT_FOUND';
+      throw err;
+    }
+    return { File: FakeFile };
+  }
   return realLoad.call(this, request, ...rest);
 };
 test.after(() => { Module._load = realLoad; });
@@ -53,6 +94,8 @@ test.beforeEach(() => {
   fake.imageMeta = { ImageWidth: 4000, ImageHeight: 3000, Orientation: 1, size: 1000 };
   fake.videoMeta = { width: 1920, height: 1080, duration: 12, size: 5000 };
   fake.toolkitInstalled = true;
+  fake.expoFsInstalled = true;
+  files.clear();
 });
 
 const lastCall = (name) => calls.filter((c) => c[0] === name).pop();
@@ -147,7 +190,7 @@ test('video: trim cuts [0, limit] with the toolkit, then compresses the trimmed 
   const [, uri, opts] = lastCall('Video.compress');
   assert.equal(uri, 'file:///trimmed.mp4');
   assert.equal(opts.maxSize, 1280);
-  assert.deepEqual(result, { outputUri: 'file:///out.mp4', trimmed: true, durationSec: 10 });
+  assert.deepEqual(result, { outputUri: 'file:///out.mp4', trimmed: true, durationSec: 10, metadataStripped: true });
   assert.ok(calls.findIndex((c) => c[0] === 'trimVideo') < calls.findIndex((c) => c[0] === 'Video.compress'));
 });
 
@@ -155,7 +198,7 @@ test('video: within the limit, trim policy does nothing', async () => {
   const result = await videoCompressor.compress('file:///in.mp4', null, { maxDurationSec: 30, onTooLong: 'trim' });
   assert.equal(lastCall('trimVideo'), undefined);
   assert.equal(lastCall('Video.compress')[1], 'file:///in.mp4');
-  assert.deepEqual(result, { outputUri: 'file:///out.mp4', trimmed: false, durationSec: 12 });
+  assert.deepEqual(result, { outputUri: 'file:///out.mp4', trimmed: false, durationSec: 12, metadataStripped: true });
 });
 
 test('video: trim without the toolkit installed fails with TRIM_UNAVAILABLE, nothing compressed', async () => {
@@ -171,4 +214,67 @@ test('video: invalid options throw TypeError before probing', async () => {
   await assert.rejects(videoCompressor.compress('file:///in.mp4', null, { onTooLong: 'cut' }), TypeError);
   await assert.rejects(videoCompressor.compress('file:///in.mp4', null, { maxWidth: '1280' }), TypeError);
   assert.equal(lastCall('getVideoMetaData'), undefined);
+});
+
+// --- metadata ----------------------------------------------------------
+
+test('metadataStripper.js is identical to media-compressor-js\'s copy', (t) => {
+  const jsCopy = path.join(__dirname, '..', '..', 'js', 'src', 'browser', 'metadataStripper.js');
+  if (!fs.existsSync(jsCopy)) return t.skip('js/ not alongside (installed package)');
+  assert.equal(fs.readFileSync(path.join(__dirname, '..', 'src', 'metadataStripper.js'), 'utf8'), fs.readFileSync(jsCopy, 'utf8'));
+});
+
+test('image: GPS the library copies into the output is stripped by default (expo-file-system)', async () => {
+  const result = await imageCompressor.compress('file:///in.jpg', null, {});
+  assert.equal(result.metadataStripped, true);
+  const out = files.get('file:///out.jpg');
+  assert.equal(hasGps(out), false);
+  assert.equal(Buffer.from(out).includes(Buffer.from('hello')), false); // comment gone
+  assert.deepEqual(out.subarray(0, 2), new Uint8Array([0xff, 0xd8]));
+  assert.ok(lastCall('File.write'));
+});
+
+test('image: a supplied fileSystem is used instead of expo-file-system', async () => {
+  fake.expoFsInstalled = false;
+  const used = [];
+  const fileSystem = {
+    readBytes: async (uri) => (used.push(['read', uri]), files.get(uri)),
+    writeBytes: async (uri, bytes) => (used.push(['write', uri]), files.set(uri, bytes)),
+  };
+  const result = await imageCompressor.compress('file:///in.jpg', null, { fileSystem });
+  assert.equal(result.metadataStripped, true);
+  assert.deepEqual(used, [['read', 'file:///out.jpg'], ['write', 'file:///out.jpg']]);
+  assert.equal(hasGps(files.get('file:///out.jpg')), false);
+});
+
+test('image: no file access throws METADATA_STRIP_UNAVAILABLE before compressing', async () => {
+  fake.expoFsInstalled = false;
+  await assert.rejects(imageCompressor.compress('file:///in.jpg', null, {}), (err) => err.code === 'METADATA_STRIP_UNAVAILABLE');
+  assert.equal(lastCall('Image.compress'), undefined);
+  await assert.rejects(imageCompressor.compress('file:///in.jpg', null, { fileSystem: {} }), TypeError);
+});
+
+test('image: stripMetadata false leaves the output alone and needs no file access', async () => {
+  fake.expoFsInstalled = false;
+  const result = await imageCompressor.compress('file:///in.jpg', null, { stripMetadata: false });
+  assert.equal(result.metadataStripped, false);
+  assert.equal(hasGps(files.get('file:///out.jpg')), true);
+});
+
+test('image: extractThumbnail strips too', async () => {
+  const result = await imageCompressor.extractThumbnail('file:///in.jpg', null, {});
+  assert.equal(result.metadataStripped, true);
+  assert.equal(hasGps(files.get('file:///out.jpg')), false);
+});
+
+test('video: preserveMetadata false by default; stripMetadata false or preserveMetadata override it', async () => {
+  let result = await videoCompressor.compress('file:///in.mp4', null, {});
+  assert.equal(lastCall('Video.compress')[2].preserveMetadata, false);
+  assert.equal(result.metadataStripped, true);
+  result = await videoCompressor.compress('file:///in.mp4', null, { stripMetadata: false });
+  assert.equal(lastCall('Video.compress')[2].preserveMetadata, true);
+  assert.equal(result.metadataStripped, false);
+  result = await videoCompressor.compress('file:///in.mp4', null, { preserveMetadata: true });
+  assert.equal(lastCall('Video.compress')[2].preserveMetadata, true);
+  assert.equal(result.metadataStripped, false);
 });

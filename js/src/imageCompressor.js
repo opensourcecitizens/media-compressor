@@ -230,8 +230,10 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
   const args = ['-hide_banner', '-y', '-i', inputPath];
 
   // Strips EXIF (including GPS location tags) before the file is published
-  // to IPFS — a privacy default, not just a size one.
-  args.push('-map_metadata', '-1');
+  // to IPFS — a privacy default, not just a size one. opts.stripMetadata ===
+  // false skips this flag, though ffmpeg's image encoders don't write EXIF
+  // anyway, so the output usually has none either way.
+  if (opts.stripMetadata !== false) args.push('-map_metadata', '-1');
 
   if (probeInfo.isAnimated) {
     args.push('-loop', '0');
@@ -270,11 +272,13 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
  * Encodes inputPath -> outputPath, animated or static per probeInfo.isAnimated.
  * Picks WebP when the ffmpeg build supports it, otherwise a safe fallback
  * (see pickCodec above) — so the *requested* outputPath's extension may not
- * match what's actually written. Returns { outputPath, codec } with the
- * path actually used; callers must use that, not the one they passed in.
+ * match what's actually written. Returns { outputPath, codec,
+ * metadataStripped } with the path actually used; callers must use that,
+ * not the one they passed in.
  * opts: { ffmpegBin, timeoutMs, quality,
  *         maxWidth, maxHeight   fit inside this box (either may be omitted)
- *         maxDim                shorthand for both; maxWidth/maxHeight win }
+ *         maxDim                shorthand for both; maxWidth/maxHeight win
+ *         stripMetadata=true    remove EXIF (incl. GPS) and other tags }
  * Never upscales; keeps the aspect ratio.
  */
 async function compress(inputPath, outputPath, probeInfo, opts = {}) {
@@ -287,7 +291,7 @@ async function compress(inputPath, outputPath, probeInfo, opts = {}) {
     timeoutMs: opts.timeoutMs || 60000,
   });
 
-  return { outputPath: finalOutputPath, codec };
+  return { outputPath: finalOutputPath, codec, metadataStripped: opts.stripMetadata !== false };
 }
 
 /**

@@ -190,12 +190,15 @@ function scaleFilter(maxWidth, maxHeight) {
 function buildEncodeArgs(inputPath, outputPath, probeInfo, opts, trimToSec) {
   const args = ['-hide_banner', '-y', '-i', inputPath];
 
-  // Best-effort determinism: strip metadata that varies run-to-run
-  // (encode timestamps, creation dates) so re-encoding an unchanged source
+  // Metadata (GPS location, creation date, camera, chapters) is stripped
+  // unless opts.stripMetadata === false: a privacy default, and it also
+  // helps determinism — dropping values that vary run-to-run (encode
+  // timestamps, creation dates) means re-encoding an unchanged source
   // tends to produce the same bytes -> the same IPFS CID, avoiding
   // duplicate pins of identical content. libx264 is only bit-exact across
   // runs with a fixed thread count, hence opts.deterministic below.
-  args.push('-map_metadata', '-1', '-fflags', '+bitexact', '-flags:v', '+bitexact');
+  if (opts.stripMetadata !== false) args.push('-map_metadata', '-1', '-map_chapters', '-1');
+  args.push('-fflags', '+bitexact', '-flags:v', '+bitexact');
 
   if (opts.deterministic) args.push('-threads', '1');
 
@@ -237,9 +240,11 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts, trimToSec) {
  *         maxDurationSec          length limit in seconds
  *         onTooLong='reject'      'reject': throw an Error with
  *                                 code 'VIDEO_TOO_LONG' before encoding;
- *                                 'trim': keep the first maxDurationSec }
- * Resolves { trimmed, durationSec } — durationSec is the output's length
- * (the trim point when trimmed, otherwise the source's).
+ *                                 'trim': keep the first maxDurationSec
+ *         stripMetadata=true      drop container metadata (GPS location,
+ *                                 creation date, camera, chapters) }
+ * Resolves { trimmed, durationSec, metadataStripped } — durationSec is the
+ * output's length (the trim point when trimmed, otherwise the source's).
  */
 async function compress(inputPath, outputPath, probeInfo, opts = {}) {
   console.log('compress called ...')
@@ -250,18 +255,19 @@ async function compress(inputPath, outputPath, probeInfo, opts = {}) {
   return {
     trimmed: trimToSec != null,
     durationSec: trimToSec != null ? trimToSec : probeInfo.durationSec,
+    metadataStripped: opts.stripMetadata !== false,
   };
 }
 
 /**
- * Extracts a single JPEG poster frame at ~10% into the video.
- * opts: { ffmpegBin, timeoutMs }
+ * Extracts a single JPEG poster frame at ~10% into the video, without
+ * metadata. opts: { ffmpegBin, timeoutMs }
  */
 async function extractThumbnail(inputPath, thumbPath, durationSec, opts = {}) {
   const seekAt = Math.max(0, Math.min(durationSec * 0.1, Math.max(0, durationSec - 0.1)));
   await runCommand(
     opts.ffmpegBin || 'ffmpeg',
-    ['-hide_banner', '-y', '-ss', seekAt.toFixed(2), '-i', inputPath, '-frames:v', '1', '-q:v', '4', thumbPath],
+    ['-hide_banner', '-y', '-ss', seekAt.toFixed(2), '-i', inputPath, '-map_metadata', '-1', '-frames:v', '1', '-q:v', '4', thumbPath],
     { timeoutMs: opts.timeoutMs || 30000 }
   );
 }

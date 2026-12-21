@@ -60,12 +60,15 @@ function loadCompressors() {
 }
 
 function formatStats(sourceBytes, result) {
-  if (result.skipped) return `${sourceBytes}B unchanged (${result.reason})`;
+  // metadataStripped is undefined with media-compressor-js 0.0.1.
+  const metadata =
+    result.metadataStripped === true ? ', metadata removed' : result.metadataStripped === false ? ', metadata NOT removed' : '';
   const outputBytes = result.blob.size;
+  if (result.skipped) return `${sourceBytes}B -> ${outputBytes}B, not re-encoded (${result.reason}${metadata})`;
   const pct = sourceBytes > 0 ? (100 * (1 - outputBytes / sourceBytes)).toFixed(1) : '0.0';
   const dims = result.width && result.height ? `, ${result.width}x${result.height}` : '';
   const trimmed = result.trimmed ? `, trimmed to ${result.durationSec.toFixed(1)}s` : '';
-  return `${sourceBytes}B -> ${outputBytes}B (${pct}% smaller${dims}${trimmed})`;
+  return `${sourceBytes}B -> ${outputBytes}B (${pct}% smaller${dims}${trimmed}${metadata})`;
 }
 
 /**
@@ -77,11 +80,12 @@ function formatStats(sourceBytes, result) {
  *   onUploaded           optional (cid, { kind, mime, trimmed }) => void
  *   imageOptions         merged over DEFAULT_IMAGE_OPTIONS and passed to
  *                        BrowserImageCompressor.compress: quality, maxWidth,
- *                        maxHeight, maxDim
+ *                        maxHeight, maxDim, stripMetadata (default true)
  *   videoOptions         merged over DEFAULT_VIDEO_OPTIONS and passed to
  *                        BrowserVideoCompressor.compress: crf, preset,
  *                        maxWidth, maxHeight, maxDurationSec, onTooLong
- *                        ('reject' | 'trim'), onLog
+ *                        ('reject' | 'trim'), stripMetadata (default true),
+ *                        onLog
  *   maxVideoDurationSec  older spelling of videoOptions.maxDurationSec,
  *                        still honored; videoOptions wins if both are set
  *   showPreview          default true

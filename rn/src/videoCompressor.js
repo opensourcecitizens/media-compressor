@@ -97,8 +97,14 @@ function loadMediaToolkit() {
  *                                 'trim': keep the first maxDurationSec
  *                                 (needs react-native-media-toolkit,
  *                                 else throws code 'TRIM_UNAVAILABLE')
- *         bitrate (bps), manual (bool), stripAudio (bool),
- *         preserveMetadata (bool), onProgress (fn) }
+ *         stripMetadata=true      drop the source's metadata (GPS
+ *                                 location, creation date, camera) —
+ *                                 react-native-compressor's
+ *                                 preserveMetadata: false. The trim step
+ *                                 drops it too.
+ *         preserveMetadata        the library's own flag; if given, it
+ *                                 overrides stripMetadata
+ *         bitrate (bps), manual (bool), stripAudio (bool), onProgress (fn) }
  * probeInfo (from probe()) supplies duration and size; it's probed here
  * if omitted and a limit needs it.
  *
@@ -112,8 +118,9 @@ function loadMediaToolkit() {
  * maxDurationSec], then react-native-compressor encodes the result. The
  * trimmed intermediate file is left in the toolkit's temp location.
  *
- * Returns { outputUri, trimmed, durationSec } — durationSec is the trim
- * point when trimmed, otherwise the source's (null if never probed).
+ * Returns { outputUri, trimmed, durationSec, metadataStripped } —
+ * durationSec is the trim point when trimmed, otherwise the source's (null
+ * if never probed).
  */
 async function compress(inputUri, probeInfo, opts = {}) {
   const box = resolveBox(opts, null);
@@ -144,13 +151,15 @@ async function compress(inputUri, probeInfo, opts = {}) {
   if (edges.length) nativeOpts.maxSize = Math.min(...edges);
   if (opts.bitrate != null) nativeOpts.bitrate = opts.bitrate;
   if (opts.stripAudio != null) nativeOpts.stripAudio = opts.stripAudio;
-  if (opts.preserveMetadata != null) nativeOpts.preserveMetadata = opts.preserveMetadata;
+  // The library keeps the source's metadata (GPS included) unless told not to.
+  nativeOpts.preserveMetadata = opts.preserveMetadata != null ? Boolean(opts.preserveMetadata) : opts.stripMetadata === false;
 
   const outputUri = await Video.compress(sourceUri, nativeOpts, opts.onProgress);
   return {
     outputUri,
     trimmed: trimToSec != null,
     durationSec: trimToSec != null ? trimToSec : info ? info.durationSec : null,
+    metadataStripped: !nativeOpts.preserveMetadata,
   };
 }
 

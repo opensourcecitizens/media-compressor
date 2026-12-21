@@ -107,16 +107,17 @@ export default function UploadMedia() {
 
     try {
       setStatus(`compressing ${kind}…`);
-      const { outputUri } =
+      const { outputUri, metadataStripped } =
         kind === 'video'
           ? await videoCompressor.compress(asset.uri, null, VIDEO_OPTIONS)
           : await imageCompressor.compress(asset.uri, null, IMAGE_OPTIONS);
       const sourceBytes = asset.fileSize ?? null;
+      const metadataNote = metadataStripped ? 'metadata removed' : 'metadata NOT removed';
 
       if (destination === 'phone') {
         const file = await saveToPhone(outputUri, kind);
         setSavedFile({ uri: file.uri, size: file.size });
-        setStatus(`saved: ${formatBytes(sourceBytes)} → ${formatBytes(file.size)}`);
+        setStatus(`saved: ${formatBytes(sourceBytes)} → ${formatBytes(file.size)}, ${metadataNote}`);
         refreshSaved();
         return;
       }
@@ -129,7 +130,7 @@ export default function UploadMedia() {
       output.delete();
 
       setCid(resultCid);
-      setStatus(`uploaded: ${formatBytes(sourceBytes)} → ${formatBytes(bytes.length)}`);
+      setStatus(`uploaded: ${formatBytes(sourceBytes)} → ${formatBytes(bytes.length)}, ${metadataNote}`);
     } catch (err) {
       if (err.code === 'VIDEO_TOO_LONG') {
         setStatus(`Rejected: ${err.message} — not compressed, not ${destination === 'phone' ? 'saved' : 'uploaded'}.`);

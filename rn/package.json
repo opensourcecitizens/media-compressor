@@ -11,10 +11,14 @@
     "react-native": "*",
     "react-native-compressor": "^2.0.0",
     "react-native-nitro-modules": ">=0.35.0",
-    "react-native-media-toolkit": "^2.4.4"
+    "react-native-media-toolkit": "^2.4.4",
+    "expo-file-system": ">=54.0.0"
   },
   "peerDependenciesMeta": {
     "react-native-media-toolkit": {
+      "optional": true
+    },
+    "expo-file-system": {
       "optional": true
     }
   },

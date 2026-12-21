@@ -8,7 +8,8 @@
     ".": "./src/index.js",
     "./browser/imageCompressor": "./src/browser/imageCompressor.js",
     "./browser/videoCompressor": "./src/browser/videoCompressor.js",
-    "./browser/mediaDetect": "./src/browser/mediaDetect.js"
+    "./browser/mediaDetect": "./src/browser/mediaDetect.js",
+    "./browser/metadataStripper": "./src/browser/metadataStripper.js"
   },
   "files": [
     "src",

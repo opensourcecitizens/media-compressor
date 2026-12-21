@@ -32,6 +32,12 @@ await videoCompressor.compress('input.mp4', 'output.mp4', info, {
 });
 ```
 
+### Metadata
+
+All four compressors remove metadata by default: EXIF (including GPS location), XMP, IPTC, comments, video creation dates and chapters. Orientation and colour profile are kept, so images still display correctly. Pass `stripMetadata: false` to opt out. Every result reports `metadataStripped`; in the browser it is `false` when the original file had to be returned in a format that can't be cleaned (e.g. HEIC, which most browsers can't decode), so its metadata is still there.
+
+In a plain HTML page, load `src/browser/metadataStripper.js` with its own `<script>` tag before `imageCompressor.js`; bundlers include it automatically.
+
 Full details and behaviour changes are in [CHANGELOG.md](CHANGELOG.md).
 
 Browser entry points are separate subpaths (`media-compressor-js/browser/imageCompressor`, etc.) since they depend on `window`/`Canvas`/ffmpeg.wasm and can't run in Node.
@@ -49,7 +55,7 @@ Compresses via `ffmpeg`, choosing the output codec at runtime rather than hardco
 - **not available, source may have alpha** (`.png`/`.webp`) → PNG (lossless, keeps transparency rather than silently flattening it).
 - **not available, animated** → GIF (ffmpeg's built-in encoder, preserves animation instead of collapsing to one frame).
 
-ffmpeg capability is probed once per binary and cached, not re-probed per file. Downscaling to `maxWidth`/`maxHeight`/`maxDim` is aspect-ratio-preserving and **never upscales** (`scale='min(iw,maxWidth)':'min(ih,maxHeight)':force_original_aspect_ratio=decrease`). EXIF (including GPS) is stripped unconditionally via `-map_metadata -1` before any upload — a privacy default, not just a size one. Thumbnails reuse the same encode path with a smaller `maxDim`/`quality`, not a separate code path.
+ffmpeg capability is probed once per binary and cached, not re-probed per file. Downscaling to `maxWidth`/`maxHeight`/`maxDim` is aspect-ratio-preserving and **never upscales** (`scale='min(iw,maxWidth)':'min(ih,maxHeight)':force_original_aspect_ratio=decrease`). EXIF (including GPS) is stripped by default via `-map_metadata -1` before any upload — a privacy default, not just a size one. Thumbnails reuse the same encode path with a smaller `maxDim`/`quality`, not a separate code path.
 
 ### Video — Node (`src/videoCompressor.js`)
 
@@ -63,7 +69,7 @@ Thumbnails are a single JPEG frame grabbed at ~10% into the video's duration (`-
 
 ### Images — Browser (`src/browser/imageCompressor.js`)
 
-Canvas API only (`drawImage` → `toBlob`) — deliberately not ffmpeg.wasm, since a browser already has a native, zero-dependency way to re-encode a still image, unlike video. WebP is attempted first; if the browser's `toBlob` silently substitutes a different format (checked via the *returned* blob's real `.type`, not just trusting the request), it falls back to JPEG. Downscaling is aspect-ratio-preserving and never upscales. Animated GIF/WebP sources are **skipped untouched** rather than compressed — Canvas's `drawImage` only ever grabs a single frame, and silently flattening an animation to a still image is treated as a worse outcome than not compressing at all. EXIF is stripped as a side effect of the Canvas round-trip, not a separate step. If the compressed result isn't actually smaller than the source, the original is kept, as long as it already fits the size limits.
+Canvas API only (`drawImage` → `toBlob`) — deliberately not ffmpeg.wasm, since a browser already has a native, zero-dependency way to re-encode a still image, unlike video. WebP is attempted first; if the browser's `toBlob` silently substitutes a different format (checked via the *returned* blob's real `.type`, not just trusting the request), it falls back to JPEG. Downscaling is aspect-ratio-preserving and never upscales. Animated GIF/WebP sources are **not re-encoded** — Canvas's `drawImage` only ever grabs a single frame, and silently flattening an animation to a still image is treated as a worse outcome than not compressing at all. A re-encoded image has no metadata (the Canvas round-trip drops it). If the compressed result isn't actually smaller than the source, the original is kept, as long as it already fits the size limits. Whenever the original is returned (animated or WebP source, decode failure, not smaller), `metadataStripper.js` first removes its metadata from the bytes, without re-encoding (JPEG, PNG, WebP, GIF).
 
 ### Video — Browser (`src/browser/videoCompressor.js`)
 

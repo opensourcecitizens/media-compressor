@@ -236,10 +236,18 @@
    *         onTooLong='reject'      'reject': throw an Error with
    *                                 code 'VIDEO_TOO_LONG' — checked before
    *                                 ffmpeg.wasm is loaded; 'trim': keep the
-   *                                 first maxDurationSec }
+   *                                 first maxDurationSec
+   *         stripMetadata=true      drop container metadata (GPS location,
+   *                                 creation date, camera, chapters). When
+   *                                 the original is returned because the
+   *                                 encode wasn't smaller, it's re-packaged
+   *                                 (stream copy, no re-encode) without its
+   *                                 metadata. false keeps whatever ffmpeg
+   *                                 copies by default. }
    * Returns { blob, mime, width, height, skipped, reason, trimmed,
-   * durationSec } — the first six match imageCompressor.js's compress(), so
-   * callers don't need to branch on media kind to read the result.
+   * durationSec, metadataStripped } — blob through reason match
+   * imageCompressor.js's compress(), so callers don't need to branch on
+   * media kind to read the result.
    */
   async function compress(file, probeInfo, opts) {
     opts = opts || {};
@@ -250,6 +258,9 @@
     // Before getFfmpeg(): a rejected video never pays for the ~30MB download.
     const trimToSec = probeInfo ? resolveTrim(probeInfo, opts) : null;
     const resized = Boolean(probeInfo) && exceedsBox(probeInfo, maxWidth, maxHeight);
+
+    const stripMetadata = opts.stripMetadata !== false;
+    const metadataArgs = stripMetadata ? ['-map_metadata', '-1', '-map_chapters', '-1'] : [];
 
     const ffmpeg = await getFfmpeg();
     const fetchFile = global.FFmpegUtil.fetchFile;
@@ -262,11 +273,12 @@
 
     const inputName = 'input' + guessInputExt(file);
     const outputName = 'output.mp4';
+    const remuxName = 'stripped' + guessInputExt(file);
 
     try {
       await ffmpeg.writeFile(inputName, await fetchFile(file));
 
-      const args = ['-i', inputName, '-map_metadata', '-1'];
+      const args = ['-i', inputName].concat(metadataArgs);
       const filter = scaleFilter(maxWidth, maxHeight);
       if (filter) args.push('-vf', filter);
       // Output-side -t: ffmpeg stops encoding at this point.
@@ -297,8 +309,14 @@
       // than a bare Blob, so callers can treat either media kind identically.
       const mustReencode = resized || trimToSec != null;
       if (!mustReencode && compressedBlob.size >= file.size) {
+        let blob = file;
+        if (stripMetadata) {
+          const remuxExit = await ffmpeg.exec(['-i', inputName].concat(metadataArgs, ['-c', 'copy', remuxName]));
+          if (remuxExit !== 0) throw new Error(`ffmpeg.wasm exited ${remuxExit} removing metadata from the original`);
+          blob = new Blob([(await ffmpeg.readFile(remuxName)).buffer], { type: file.type || 'video/mp4' });
+        }
         return {
-          blob: file,
+          blob: blob,
           mime: file.type || null,
           width: probeInfo && probeInfo.width,
           height: probeInfo && probeInfo.height,
@@ -306,6 +324,7 @@
           reason: 'compressed-not-smaller',
           trimmed: false,
           durationSec: probeInfo ? probeInfo.durationSec : null,
+          metadataStripped: stripMetadata,
         };
       }
       // Report the output's real size/length (scaling and trimming change
@@ -320,6 +339,7 @@
         reason: null,
         trimmed: trimToSec != null,
         durationSec: outInfo ? outInfo.durationSec : trimToSec != null ? trimToSec : probeInfo ? probeInfo.durationSec : null,
+        metadataStripped: stripMetadata,
       };
     } finally {
       if (removeLogListener) removeLogListener();
@@ -328,6 +348,7 @@
       // error from the try block above.
       await ffmpeg.deleteFile(inputName).catch(() => {});
       await ffmpeg.deleteFile(outputName).catch(() => {});
+      await ffmpeg.deleteFile(remuxName).catch(() => {});
     }
   }
 

@@ -4,6 +4,26 @@ All notable changes to `media-compressor-rn`. The format follows [Keep a Changel
 
 These changes are checked against `react-native-compressor@2.0.6`'s and `react-native-media-toolkit@2.4.4`'s source, covered by tests that replace both native modules with fakes (`npm test`), and were run on an Android 16 emulator (arm64), with the outputs measured by ffprobe. They have not been run on iOS.
 
+## [Unreleased]
+
+### Changed
+
+- **Metadata is removed by default** (`stripMetadata`, default `true`). Previously both images and video kept the source's GPS location.
+  - Images: `react-native-compressor` copies the source's EXIF, GPS included, into every output, with no option to stop it. The wrapper now removes it from the output file afterwards, without re-encoding, using the same `metadataStripper.js` as `media-compressor-js`. Orientation and colour profile are kept.
+  - Video: `preserveMetadata: false` is passed to the library unless `stripMetadata: false` is given. An explicit `preserveMetadata` still wins.
+  - **Image compression now needs file access** to do this: `expo-file-system` (SDK 54+, new optional peer dependency, detected automatically) or `opts.fileSystem = { readBytes(uri), writeBytes(uri, bytes) }`. Without either, image `compress()` throws `METADATA_STRIP_UNAVAILABLE` before compressing, rather than returning a file that still has GPS. `stripMetadata: false` needs neither.
+
+### Added
+
+- **`metadataStripped`** on image and video results.
+- `src/metadataStripper.js` (identical to `media-compressor-js`'s; a test checks) and `src/stripMetadata.js`.
+- Tests for both, using an in-memory file system.
+- Checked on the Android emulator: a GPS-tagged photo comes out without EXIF (with `stripMetadata: false`, GPS is kept); a rotated photo still displays upright; videos lose their location in default, trimmed and `preserveMetadata: false` runs; video thumbnails have no EXIF.
+
+### Example app (`example/`)
+
+- The status line says whether metadata was removed. It has `expo-file-system`, so no setup is needed.
+
 ## [0.0.2-beta.0] - 2026-12-20 (prerelease, npm tag `beta`)
 
 Changes since the published `0.0.1`. Option names and meanings now match `media-compressor-js` (see the `media-compressor-js` changelog).
