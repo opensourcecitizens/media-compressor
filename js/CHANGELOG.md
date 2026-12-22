@@ -2,7 +2,11 @@
 
 All notable changes to `media-compressor-js`. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.0.2] - 2026-12-21
+
+First stable release since `0.0.1`. Contains everything in `0.0.2-beta.1` and `0.0.2-beta.0` below; nothing changed after `0.0.2-beta.1`.
+
+## [0.0.2-beta.1] - 2026-12-21 (prerelease, npm tag `beta`)
 
 ### Changed
 

@@ -1,6 +1,6 @@
 {
   "name": "media-compressor-js",
-  "version": "0.0.2-beta.0",
+  "version": "0.0.2",
   "description": "Image and video compression for Node and the browser, built on ffmpeg/ffprobe (Node) and Canvas/ffmpeg.wasm (browser).",
   "license": "MIT",
   "main": "src/index.js",
