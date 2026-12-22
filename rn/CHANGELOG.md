@@ -4,6 +4,10 @@ All notable changes to `media-compressor-rn`. The format follows [Keep a Changel
 
 These changes are checked against `react-native-compressor@2.0.6`'s and `react-native-media-toolkit@2.4.4`'s source, covered by tests that replace both native modules with fakes (`npm test`), and were run on an Android 16 emulator (arm64), with the outputs measured by ffprobe. They have not been run on iOS.
 
+## [0.0.2] - 2026-12-21
+
+First stable release since `0.0.1`. Contains everything in `0.0.2-beta.1` and `0.0.2-beta.0` below; nothing changed after `0.0.2-beta.1`.
+
 ## [0.0.2-beta.1] - 2026-12-21 (prerelease, npm tag `beta`)
 
 ### Changed

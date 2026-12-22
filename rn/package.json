@@ -1,6 +1,6 @@
 {
   "name": "media-compressor-rn",
-  "version": "0.0.2-beta.1",
+  "version": "0.0.2",
   "description": "Image and video compression for React Native, built on the native module react-native-compressor.",
   "license": "MIT",
   "main": "src/index.js",
