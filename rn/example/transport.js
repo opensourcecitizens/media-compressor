@@ -7,8 +7,9 @@
 // `protocols` subprotocol argument and `binaryType = 'arraybuffer'`), so
 // zero platform-specific changes were needed for the fetch half. The
 // upload half is new — mirrors js/examples/lib/connectors'
-// IpfsConnector.upload() (ws: send raw bytes, single text reply = CID;
-// http: POST octet-stream, text() reply = CID).
+// IpfsConnector.upload() (ws: send raw bytes, single text reply; http:
+// POST octet-stream, text reply). Either reply is `{"cid":...}` JSON or,
+// from older proxies, the bare CID; parseCidReply handles both.
 //
 // Same gap as the web fetchers: no per-call cancellation on IpfsConnector
 // itself is why this exists as a standalone function set rather than a
@@ -69,6 +70,31 @@ export function createHttpFetcher({ httpUrl, jwtToken, hostname }) {
   };
 }
 
+/**
+ * The persist endpoint replies with JSON, `{"cid":"Qm..."}`; older proxies
+ * replied with the bare CID as text. Accepts either and returns the CID
+ * alone, so it can be passed straight to a fetcher.
+ */
+export function parseCidReply(text) {
+  const reply = String(text).trim();
+  if (!reply.startsWith('{')) return reply;
+  let cid;
+  try {
+    cid = JSON.parse(reply).cid;
+  } catch {
+    throw new Error(`persist reply is not valid JSON: ${reply.slice(0, 100)}`);
+  }
+  if (typeof cid !== 'string' || !cid) throw new Error(`persist reply has no cid: ${reply.slice(0, 100)}`);
+  return cid;
+}
+
+// A Uint8Array can be a view onto part of a larger buffer; send only its bytes.
+function exactBuffer(bytes) {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer
+    : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
 /** Builds an `upload(bytes) => Promise<cid>` function over the IPFS proxy's websocket. */
 export function createWsUploader({ wsUrl, jwtToken, hostname }) {
   return function upload(bytes) {
@@ -76,9 +102,9 @@ export function createWsUploader({ wsUrl, jwtToken, hostname }) {
       const url = hostname ? `${wsUrl}?append_header_host=${encodeURIComponent(hostname)}` : wsUrl;
       const socket = new WebSocket(url, ['Bearer', jwtToken]);
       socket.binaryType = 'arraybuffer';
-      socket.onopen = () => socket.send(bytes.buffer);
+      socket.onopen = () => socket.send(exactBuffer(bytes));
       socket.onmessage = (event) => {
-        resolve(typeof event.data === 'string' ? event.data : String(event.data));
+        resolve(parseCidReply(typeof event.data === 'string' ? event.data : String(event.data)));
         socket.close();
       };
       socket.onerror = reject;
@@ -96,9 +122,12 @@ export function createHttpUploader({ httpUrl, jwtToken, hostname }) {
         'X-Forwarded-Host': hostname,
         'Content-Type': 'application/octet-stream',
       },
-      body: bytes.buffer,
+      body: exactBuffer(bytes),
     });
+    if (response.status === 413) {
+      throw new Error(`persist failed: HTTP 413, ${bytes.byteLength} bytes is over the server's upload size limit (nginx's default client_max_body_size is 1 MB)`);
+    }
     if (!response.ok) throw new Error(`persist failed: HTTP ${response.status}`);
-    return response.text();
+    return parseCidReply(await response.text());
   };
 }

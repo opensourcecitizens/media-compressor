@@ -3,6 +3,7 @@ import { defineConfig } from 'vite';
 import commonjs from 'vite-plugin-commonjs';
 
 const examplesDir = fileURLToPath(new URL('../..', import.meta.url));
+const packageSrcDir = fileURLToPath(new URL('../../../src', import.meta.url));
 
 export default defineConfig({
   // The components in ../ are CommonJS (require/module.exports) so they
@@ -10,18 +11,20 @@ export default defineConfig({
   // converts CJS inside node_modules; this plugin does it for them too.
   // `vite build` (Rolldown) handles CJS itself, so it's dev-only.
   plugins: [{ ...commonjs(), apply: 'serve' }],
-  // The package's compressor IIFEs export nothing; see shims/.
+  // Use this repo's js/src/browser/* rather than the npm-installed
+  // media-compressor-js, so the demo always runs the local browser modules.
+  // Only this demo is aliased; the rest of examples/ uses the npm package.
   resolve: {
-    alias: ['imageCompressor', 'videoCompressor'].map((name) => ({
+    alias: ['mediaDetect', 'imageCompressor', 'videoCompressor'].map((name) => ({
       find: new RegExp(`^media-compressor/browser/${name}$`),
-      replacement: fileURLToPath(new URL(`./shims/${name}.js`, import.meta.url)),
+      replacement: `${packageSrcDir}/browser/${name}.js`,
     })),
   },
   // VITE_* variables are read from examples/react/demo/.env* files.
   envDir: fileURLToPath(new URL('.', import.meta.url)),
   server: {
-    // Serve ../*.js and examples/node_modules, which sit outside this root.
-    fs: { allow: [examplesDir] },
+    // Serve ../*.js, examples/node_modules and js/src, all outside this root.
+    fs: { allow: [examplesDir, packageSrcDir] },
   },
   build: {
     outDir: 'dist',

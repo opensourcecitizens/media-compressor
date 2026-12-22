@@ -16,14 +16,14 @@
 // preview through MediaViewer's `fetchMedia` prop), and the compressors
 // come from the media-compressor-js package itself.
 //
-// media-compressor/browser/{imageCompressor,videoCompressor} are IIFEs
-// with no module.exports: in a browser they attach
-// window.BrowserImageCompressor / window.BrowserVideoCompressor, and under
-// a CommonJS loader with no `window` they attach to the module's `this`
-// (= module.exports). They're required lazily from event handlers (so
-// nothing touches the DOM during SSR/import) and read from whichever of
-// the two they landed on. Requiring them is cheap — videoCompressor only
-// pulls ffmpeg.wasm (~30MB) from a CDN on the first compress().
+// media-compressor/browser/{imageCompressor,videoCompressor} export
+// { BrowserImageCompressor } / { BrowserVideoCompressor } via
+// module.exports (and also set the window globals of the same names).
+// They're required lazily from event handlers so nothing touches the DOM
+// during SSR/import. The window fallback below covers media-compressor-js
+// 0.0.1, whose compressors only set the globals. Requiring them is cheap —
+// videoCompressor only pulls ffmpeg.wasm (~30MB) from a CDN on the first
+// compress().
 
 const React = require('react');
 const { useCallback, useEffect, useRef, useState } = React;
@@ -32,6 +32,20 @@ const MediaViewer = require('./MediaViewer');
 
 // Matches ../html/uploadipfs_compression.html and node/'s --max-duration default.
 const DEFAULT_MAX_VIDEO_DURATION_SEC = 30;
+
+// Defaults for the imageOptions / videoOptions props; whatever a caller
+// passes is merged over these (pass `maxDurationSec: null` to drop the
+// length limit). Video uses a square box so portrait and landscape clips
+// get the same treatment: a 1080p clip fits either way round.
+const DEFAULT_IMAGE_OPTIONS = { quality: 0.8, maxDim: 1920 };
+const DEFAULT_VIDEO_OPTIONS = {
+  crf: 23,
+  preset: 'veryfast',
+  maxWidth: 1920,
+  maxHeight: 1920,
+  maxDurationSec: DEFAULT_MAX_VIDEO_DURATION_SEC,
+  onTooLong: 'reject', // or 'trim': keep the first maxDurationSec
+};
 
 function loadCompressors() {
   const imageModule = require('media-compressor/browser/imageCompressor');
@@ -45,10 +59,16 @@ function loadCompressors() {
   return { BrowserImageCompressor, BrowserVideoCompressor };
 }
 
-function formatStats(sourceBytes, outputBytes, skippedReason) {
-  if (skippedReason) return `${sourceBytes}B unchanged (${skippedReason})`;
+function formatStats(sourceBytes, result) {
+  // metadataStripped is undefined with media-compressor-js 0.0.1.
+  const metadata =
+    result.metadataStripped === true ? ', metadata removed' : result.metadataStripped === false ? ', metadata NOT removed' : '';
+  const outputBytes = result.blob.size;
+  if (result.skipped) return `${sourceBytes}B -> ${outputBytes}B, not re-encoded (${result.reason}${metadata})`;
   const pct = sourceBytes > 0 ? (100 * (1 - outputBytes / sourceBytes)).toFixed(1) : '0.0';
-  return `${sourceBytes}B -> ${outputBytes}B (${pct}% smaller)`;
+  const dims = result.width && result.height ? `, ${result.width}x${result.height}` : '';
+  const trimmed = result.trimmed ? `, trimmed to ${result.durationSec.toFixed(1)}s` : '';
+  return `${sourceBytes}B -> ${outputBytes}B (${pct}% smaller${dims}${trimmed}${metadata})`;
 }
 
 /**
@@ -57,19 +77,42 @@ function formatStats(sourceBytes, outputBytes, skippedReason) {
  *                        fetchers.js for createWsUploader/createHttpUploader
  *   fetchMedia           passed to MediaViewer to preview the uploaded CID
  *                        (preview is skipped without it)
- *   onUploaded           optional (cid, { kind, mime }) => void
+ *   onUploaded           optional (cid, { kind, mime, trimmed }) => void
+ *   imageOptions         merged over DEFAULT_IMAGE_OPTIONS and passed to
+ *                        BrowserImageCompressor.compress: quality, maxWidth,
+ *                        maxHeight, maxDim, stripMetadata (default true)
+ *   videoOptions         merged over DEFAULT_VIDEO_OPTIONS and passed to
+ *                        BrowserVideoCompressor.compress: crf, preset,
+ *                        maxWidth, maxHeight, maxDurationSec, onTooLong
+ *                        ('reject' | 'trim'), stripMetadata (default true),
+ *                        onLog
+ *   maxVideoDurationSec  older spelling of videoOptions.maxDurationSec,
+ *                        still honored; videoOptions wins if both are set
  *   showPreview          default true
- *   maxVideoDurationSec  default 30
  *   className
+ *
+ * With media-compressor-js 0.0.1's compressors, maxWidth and trimming are
+ * ignored (0.0.1 only knows maxDim/maxHeight); rejecting over-long videos
+ * still works, because this component checks the length itself first.
  */
 function MediaUploader({
   uploadMedia,
   fetchMedia,
   onUploaded,
+  imageOptions,
+  videoOptions,
+  maxVideoDurationSec,
   showPreview = true,
-  maxVideoDurationSec = DEFAULT_MAX_VIDEO_DURATION_SEC,
   className,
 }) {
+  const imageOpts = { ...DEFAULT_IMAGE_OPTIONS, ...imageOptions };
+  const videoOpts = {
+    ...DEFAULT_VIDEO_OPTIONS,
+    ...(maxVideoDurationSec != null ? { maxDurationSec: maxVideoDurationSec } : null),
+    ...videoOptions,
+  };
+  const { maxDurationSec, onTooLong } = videoOpts;
+
   const inputRef = useRef(null);
   const abortRef = useRef(null);
   const [staged, setStaged] = useState(null); // { file, kind, mime, probeInfo }
@@ -115,27 +158,33 @@ function MediaUploader({
       }
 
       let probeInfo = null;
+      let trimNote = '';
       if (detected.kind === 'video') {
         setStatus('checking video duration…');
         probeInfo = await loadCompressors().BrowserVideoCompressor.probe(file);
-        if (probeInfo.durationSec > maxVideoDurationSec) {
-          setStatus(
-            `Rejected: video is ${probeInfo.durationSec.toFixed(1)}s, over the ` +
-              `${maxVideoDurationSec}s limit — not compressed, not uploaded.`
-          );
-          return;
+        // Checked here, before ffmpeg.wasm is ever loaded, so a rejected
+        // video costs nothing; the compressor enforces the same rule.
+        if (maxDurationSec != null && probeInfo.durationSec > maxDurationSec) {
+          if (onTooLong !== 'trim') {
+            setStatus(
+              `Rejected: video is ${probeInfo.durationSec.toFixed(1)}s, over the ` +
+                `${maxDurationSec}s limit — not compressed, not uploaded.`
+            );
+            return;
+          }
+          trimNote = ` Video is ${probeInfo.durationSec.toFixed(1)}s; only the first ${maxDurationSec}s will be kept.`;
         }
       }
 
       setStaged({ file, kind: detected.kind, mime: detected.mime, probeInfo });
-      setStatus(`Detected ${detected.mime} (${detected.kind}), ${file.size}B. Ready to compress + upload.`);
+      setStatus(`Detected ${detected.mime} (${detected.kind}), ${file.size}B. Ready to compress + upload.${trimNote}`);
     } catch (error) {
       console.error('MediaUploader:', error);
       setStatus(`Error reading file: ${error.message}`);
     } finally {
       setBusy(false);
     }
-  }, [maxVideoDurationSec]);
+  }, [maxDurationSec, onTooLong]);
 
   const handleUpload = useCallback(async () => {
     if (!staged) return;
@@ -155,14 +204,13 @@ function MediaUploader({
       let result;
       if (staged.kind === 'image') {
         setStatus('compressing image…');
-        result = await BrowserImageCompressor.compress(staged.file, { quality: 0.8, maxDim: 1920 });
+        result = await BrowserImageCompressor.compress(staged.file, imageOpts);
       } else {
         setStatus('loading video compressor (first video downloads ffmpeg.wasm, ~30MB)…');
         result = await BrowserVideoCompressor.compress(staged.file, staged.probeInfo, {
-          crf: 23,
-          preset: 'veryfast',
-          maxHeight: 1080,
+          ...videoOpts,
           onLog: (message) => {
+            if (videoOpts.onLog) videoOpts.onLog(message);
             if (controller.signal.aborted) return;
             setStatus('compressing video…');
             setLog((prev) => `${prev}${message}\n`);
@@ -170,7 +218,7 @@ function MediaUploader({
         });
       }
       if (controller.signal.aborted) return;
-      setStats(formatStats(staged.file.size, result.blob.size, result.skipped ? result.reason : null));
+      setStats(formatStats(staged.file.size, result));
 
       setStatus('uploading…');
       const newCid = await uploadMedia(result.blob, { signal: controller.signal });
@@ -178,9 +226,15 @@ function MediaUploader({
 
       setCid(newCid);
       setStatus('done.');
-      if (onUploaded) onUploaded(newCid, { kind: staged.kind, mime: result.mime || staged.mime });
+      if (onUploaded) {
+        onUploaded(newCid, { kind: staged.kind, mime: result.mime || staged.mime, trimmed: Boolean(result.trimmed) });
+      }
     } catch (error) {
       if (error.name === 'AbortError') return;
+      if (error.code === 'VIDEO_TOO_LONG') {
+        setStatus(`Rejected: ${error.message} — not uploaded.`);
+        return;
+      }
       console.error('MediaUploader:', error);
       setStatus(`Error: ${error.message}`);
     } finally {
@@ -189,7 +243,10 @@ function MediaUploader({
         setBusy(false);
       }
     }
-  }, [staged, uploadMedia, onUploaded]);
+    // imageOpts/videoOpts are rebuilt each render; depending on the props
+    // they come from keeps this callback as stable as those props are.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staged, uploadMedia, onUploaded, imageOptions, videoOptions, maxVideoDurationSec]);
 
   const h = React.createElement;
   return h(
@@ -219,3 +276,5 @@ function MediaUploader({
 module.exports = MediaUploader;
 module.exports.default = MediaUploader;
 module.exports.DEFAULT_MAX_VIDEO_DURATION_SEC = DEFAULT_MAX_VIDEO_DURATION_SEC;
+module.exports.DEFAULT_IMAGE_OPTIONS = DEFAULT_IMAGE_OPTIONS;
+module.exports.DEFAULT_VIDEO_OPTIONS = DEFAULT_VIDEO_OPTIONS;

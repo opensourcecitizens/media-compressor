@@ -203,12 +203,37 @@ function pickCodec(inputPath, probeInfo, caps) {
   return mayHaveAlpha ? { codec: 'png', ext: '.png' } : { codec: 'mjpeg', ext: '.jpg' };
 }
 
+function positiveNumberOrNull(value, name) {
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new TypeError(`${name} must be a positive number, got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * The box the output must fit inside. maxWidth/maxHeight set each side;
+ * maxDim is shorthand for both and fills in whichever side isn't given.
+ * Either side may end up null (unbounded).
+ */
+function resolveBox(opts) {
+  const maxDim = positiveNumberOrNull(opts.maxDim, 'maxDim');
+  const maxWidth = positiveNumberOrNull(opts.maxWidth, 'maxWidth');
+  const maxHeight = positiveNumberOrNull(opts.maxHeight, 'maxHeight');
+  return {
+    maxWidth: maxWidth != null ? maxWidth : maxDim,
+    maxHeight: maxHeight != null ? maxHeight : maxDim,
+  };
+}
+
 function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
   const args = ['-hide_banner', '-y', '-i', inputPath];
 
   // Strips EXIF (including GPS location tags) before the file is published
-  // to IPFS — a privacy default, not just a size one.
-  args.push('-map_metadata', '-1');
+  // to IPFS — a privacy default, not just a size one. opts.stripMetadata ===
+  // false skips this flag, though ffmpeg's image encoders don't write EXIF
+  // anyway, so the output usually has none either way.
+  if (opts.stripMetadata !== false) args.push('-map_metadata', '-1');
 
   if (probeInfo.isAnimated) {
     args.push('-loop', '0');
@@ -216,9 +241,12 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
     args.push('-frames:v', '1');
   }
 
-  if (opts.maxDim) {
-    // min(iw, maxDim) never exceeds the source, so this only ever downscales.
-    args.push('-vf', `scale='min(iw,${opts.maxDim})':'min(ih,${opts.maxDim})':force_original_aspect_ratio=decrease`);
+  const { maxWidth, maxHeight } = resolveBox(opts);
+  if (maxWidth != null || maxHeight != null) {
+    // min(iw, max) never exceeds the source, so this only ever downscales.
+    const w = maxWidth != null ? `min(iw,${Math.floor(maxWidth)})` : 'iw';
+    const h = maxHeight != null ? `min(ih,${Math.floor(maxHeight)})` : 'ih';
+    args.push('-vf', `scale='${w}':'${h}':force_original_aspect_ratio=decrease`);
   }
 
   const quality = opts.quality != null ? opts.quality : 80;
@@ -244,9 +272,14 @@ function buildEncodeArgs(inputPath, outputPath, probeInfo, opts) {
  * Encodes inputPath -> outputPath, animated or static per probeInfo.isAnimated.
  * Picks WebP when the ffmpeg build supports it, otherwise a safe fallback
  * (see pickCodec above) — so the *requested* outputPath's extension may not
- * match what's actually written. Returns { outputPath, codec } with the
- * path actually used; callers must use that, not the one they passed in.
- * opts: { ffmpegBin, timeoutMs, quality, maxDim }
+ * match what's actually written. Returns { outputPath, codec,
+ * metadataStripped } with the path actually used; callers must use that,
+ * not the one they passed in.
+ * opts: { ffmpegBin, timeoutMs, quality,
+ *         maxWidth, maxHeight   fit inside this box (either may be omitted)
+ *         maxDim                shorthand for both; maxWidth/maxHeight win
+ *         stripMetadata=true    remove EXIF (incl. GPS) and other tags }
+ * Never upscales; keeps the aspect ratio.
  */
 async function compress(inputPath, outputPath, probeInfo, opts = {}) {
   const ffmpegBin = opts.ffmpegBin || 'ffmpeg';
@@ -258,14 +291,14 @@ async function compress(inputPath, outputPath, probeInfo, opts = {}) {
     timeoutMs: opts.timeoutMs || 60000,
   });
 
-  return { outputPath: finalOutputPath, codec };
+  return { outputPath: finalOutputPath, codec, metadataStripped: opts.stripMetadata !== false };
 }
 
 /**
  * Same encode path as compress(), just defaulting to a much smaller max
  * dimension and lower quality — a feed-thumbnail-sized variant rather than
  * a distinct code path. Returns { outputPath, codec } like compress().
- * opts: { ffmpegBin, timeoutMs, quality, maxDim }
+ * opts: { ffmpegBin, timeoutMs, quality, maxDim=320, maxWidth, maxHeight }
  */
 async function extractThumbnail(inputPath, thumbPath, probeInfo, opts = {}) {
   return compress(inputPath, thumbPath, probeInfo, {
@@ -273,6 +306,8 @@ async function extractThumbnail(inputPath, thumbPath, probeInfo, opts = {}) {
     timeoutMs: opts.timeoutMs || 30000,
     quality: opts.quality != null ? opts.quality : 60,
     maxDim: opts.maxDim || 320,
+    maxWidth: opts.maxWidth,
+    maxHeight: opts.maxHeight,
   });
 }
 

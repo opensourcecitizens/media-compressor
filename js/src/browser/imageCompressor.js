@@ -20,24 +20,69 @@
 //     than risk destroying an animation this code can't detect frame
 //     count for cheaply. compress() reports `skipped: true` with a reason
 //     so callers can tell "not compressed" apart from "failed".
-//   - EXIF stripping isn't a separate step: Canvas's drawImage/toBlob
-//     round-trip drops all metadata (including GPS EXIF tags) by
-//     construction — the same privacy outcome lib/imageCompressor.js gets
-//     from `-map_metadata -1`, just automatic here rather than a flag.
+//
+// Metadata (EXIF incl. GPS location, XMP, comments) is stripped by default
+// (opts.stripMetadata, default true). A re-encoded image has none: the
+// Canvas drawImage/toBlob round-trip drops it by construction. Whenever
+// the original file is returned instead (animated or WebP source, decode
+// failure, or re-encoding didn't make it smaller), it goes through
+// metadataStripper.js first, which removes metadata from JPEG/PNG/WebP/GIF
+// bytes without re-encoding. Other formats (e.g. HEIC, which most browsers
+// can't decode) come back unchanged, with `metadataStripped: false`.
 //
 // Plain <script src> global (window.BrowserImageCompressor) — see
 // mediaDetect.js's header for why there's no module system in this
-// directory.
+// directory — plus module.exports = { BrowserImageCompressor } for bundlers (see
+// the bottom of this file). Needs metadataStripper.js: load it with its own
+// <script> tag before this one; bundlers pick it up from the require below.
 
 (function (global) {
+  let Stripper = global.MetadataStripper;
+  if (!Stripper && typeof require === 'function') {
+    try {
+      Stripper = require('./metadataStripper');
+    } catch (err) {
+      // reported by compress() if stripping is needed
+    }
+  }
+
   const SKIP_MIME_TYPES = { 'image/gif': true, 'image/webp': true };
 
-  function scaleDimensions(width, height, maxDim) {
-    if (!maxDim || (width <= maxDim && height <= maxDim)) return { width, height };
-    const scale = maxDim / Math.max(width, height);
+  const DEFAULT_MAX_DIM = 1920;
+
+  function positiveNumberOrNull(value, name) {
+    if (value == null) return null;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new TypeError(name + ' must be a positive number, got ' + JSON.stringify(value));
+    }
+    return value;
+  }
+
+  // The box the output must fit inside. maxWidth/maxHeight set each side;
+  // maxDim is shorthand for both and fills in whichever side isn't given.
+  // With none of the three given, both sides default to 1920.
+  function resolveBox(opts) {
+    const maxWidth = positiveNumberOrNull(opts.maxWidth, 'maxWidth');
+    const maxHeight = positiveNumberOrNull(opts.maxHeight, 'maxHeight');
+    let maxDim = positiveNumberOrNull(opts.maxDim, 'maxDim');
+    if (maxDim == null && maxWidth == null && maxHeight == null) maxDim = DEFAULT_MAX_DIM;
     return {
-      width: Math.max(1, Math.round(width * scale)),
-      height: Math.max(1, Math.round(height * scale)),
+      maxWidth: maxWidth != null ? maxWidth : maxDim,
+      maxHeight: maxHeight != null ? maxHeight : maxDim,
+    };
+  }
+
+  // Fit width x height inside the box; never upscales, keeps the aspect ratio.
+  function scaleDimensions(width, height, box) {
+    const scale = Math.min(
+      1,
+      box.maxWidth != null ? box.maxWidth / width : 1,
+      box.maxHeight != null ? box.maxHeight / height : 1
+    );
+    if (scale >= 1) return { width, height };
+    return {
+      width: Math.max(1, Math.floor(width * scale)),
+      height: Math.max(1, Math.floor(height * scale)),
     };
   }
 
@@ -96,33 +141,61 @@
 
   /**
    * Compresses an image File/Blob. Returns:
-   *   { blob, mime, width, height, skipped, reason }
-   * `skipped: true` (blob === the original file, mime === its detected
-   * type) means "left untouched" — an animated source, a decode failure,
-   * or a case where compression didn't actually save anything — not a
-   * thrown error; callers upload `blob` either way.
+   *   { blob, mime, width, height, skipped, reason, metadataStripped }
+   * `skipped: true` (blob is the original's bytes, mime its detected type)
+   * means "not re-encoded" — an animated source, a decode failure, or a
+   * case where compression didn't actually save anything — not a thrown
+   * error; callers upload `blob` either way. With stripMetadata (the
+   * default) those bytes have had their metadata removed; check
+   * `metadataStripped` — false for formats metadataStripper.js can't
+   * clean (e.g. HEIC), whose metadata, GPS included, is still there.
    *
    * opts: { quality=0.8 (Canvas toBlob's native 0–1 scale, not the Node
    *         lib's 0–100 -q:v scale — deliberately not translated, so this
-   *         reads like ordinary Canvas API code), maxDim=1920 }
+   *         reads like ordinary Canvas API code),
+   *         maxWidth, maxHeight   fit inside this box (either may be omitted)
+   *         maxDim                shorthand for both; maxWidth/maxHeight win.
+   *                               With none of the three: 1920 x 1920.
+   *         stripMetadata=true    remove EXIF (incl. GPS), XMP and
+   *                               comments; orientation and colour profile
+   *                               are kept. false returns an untouched
+   *                               original as-is (a re-encoded image has
+   *                               no metadata either way). }
+   * Never upscales; keeps the aspect ratio.
    */
   async function compress(file, opts) {
     opts = opts || {};
     const quality = opts.quality != null ? opts.quality : 0.8;
-    const maxDim = opts.maxDim || 1920;
+    const box = resolveBox(opts);
+    const stripMetadata = opts.stripMetadata !== false;
+    if (stripMetadata && !Stripper) {
+      const error = new Error('metadataStripper.js is not loaded: add <script src=".../metadataStripper.js"> before imageCompressor.js, or pass stripMetadata: false');
+      error.code = 'METADATA_STRIPPER_MISSING';
+      throw error;
+    }
 
     const detected = await global.MediaDetect.detectFile(file);
     const mime = detected.mime || file.type || null;
 
+    // The original file, metadata removed unless stripMetadata is false.
+    async function original() {
+      if (!stripMetadata) return { blob: file, metadataStripped: false };
+      const result = Stripper.strip(new Uint8Array(await file.arrayBuffer()));
+      if (!result.stripped) return { blob: file, metadataStripped: false };
+      return { blob: new Blob([result.bytes], { type: mime || file.type || '' }), metadataStripped: true };
+    }
+
     if (mime && SKIP_MIME_TYPES[mime]) {
-      return { blob: file, mime: mime, width: null, height: null, skipped: true, reason: 'animated-source-not-recompressed' };
+      const kept = await original();
+      return { blob: kept.blob, mime: mime, width: null, height: null, skipped: true, reason: 'animated-source-not-recompressed', metadataStripped: kept.metadataStripped };
     }
 
     let bitmap;
     try {
       bitmap = await loadBitmap(file);
     } catch (err) {
-      return { blob: file, mime: mime, width: null, height: null, skipped: true, reason: `decode-failed: ${err.message}` };
+      const kept = await original();
+      return { blob: kept.blob, mime: mime, width: null, height: null, skipped: true, reason: `decode-failed: ${err.message}`, metadataStripped: kept.metadataStripped };
     }
 
     // ImageBitmap only ever has .width/.height; the <img> fallback path's
@@ -132,7 +205,8 @@
     // DOM here, but naturalWidth is unambiguous regardless).
     const sourceWidth = bitmap.naturalWidth != null ? bitmap.naturalWidth : bitmap.width;
     const sourceHeight = bitmap.naturalHeight != null ? bitmap.naturalHeight : bitmap.height;
-    const { width, height } = scaleDimensions(sourceWidth, sourceHeight, maxDim);
+    const { width, height } = scaleDimensions(sourceWidth, sourceHeight, box);
+    const resized = width !== sourceWidth || height !== sourceHeight;
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -143,12 +217,26 @@
 
     const encoded = await encodeCanvas(canvas, quality);
 
-    if (encoded.blob.size >= file.size) {
-      return { blob: file, mime: mime, width: sourceWidth, height: sourceHeight, skipped: true, reason: 'compressed-not-smaller' };
+    // Keeping the original is only an option when it already fits the box;
+    // a resized result is returned even if it's bigger, since the original
+    // would break the caller's size limit.
+    if (!resized && encoded.blob.size >= file.size) {
+      const kept = await original();
+      if (encoded.blob.size >= kept.blob.size) {
+        return { blob: kept.blob, mime: mime, width: sourceWidth, height: sourceHeight, skipped: true, reason: 'compressed-not-smaller', metadataStripped: kept.metadataStripped };
+      }
     }
 
-    return { blob: encoded.blob, mime: encoded.mime, width: width, height: height, skipped: false, reason: null };
+    return { blob: encoded.blob, mime: encoded.mime, width: width, height: height, skipped: false, reason: null, metadataStripped: true };
   }
 
-  global.BrowserImageCompressor = { compress: compress };
+  const BrowserImageCompressor = { compress: compress };
+  global.BrowserImageCompressor = BrowserImageCompressor;
+
+  // Also exported via module.exports, as { BrowserImageCompressor }, for
+  // bundler-based code — same reasoning as mediaDetect.js's export. A
+  // no-op when loaded as a plain <script src>.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { BrowserImageCompressor: BrowserImageCompressor };
+  }
 })(typeof window !== 'undefined' ? window : this);

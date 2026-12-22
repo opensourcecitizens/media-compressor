@@ -3,7 +3,7 @@
 // in-memory stub (stubs.js); set the VITE_IPFS_* variables (see
 // .env.example) to talk to a real IPFS proxy over http instead.
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import MediaUploader from '../MediaUploader.js';
 import MediaViewer from '../MediaViewer.js';
@@ -37,8 +37,79 @@ const backend = useRealBackend
 
 const h = React.createElement;
 
+// Starting values for the settings panel: MediaUploader's own defaults.
+const INITIAL_SETTINGS = {
+  imageMaxWidth: 1920,
+  imageMaxHeight: 1920,
+  videoMaxWidth: 1920,
+  videoMaxHeight: 1920,
+  maxDurationSec: 30,
+  onTooLong: 'reject',
+};
+
+// An empty number field means "no limit".
+function numberOrNull(value) {
+  const n = Number(value);
+  return value === '' || !Number.isFinite(n) || n <= 0 ? null : n;
+}
+
+function NumberField({ id, label, value, onChange, step }) {
+  return h(
+    'label',
+    { className: 'field', htmlFor: id },
+    label,
+    h('input', { id, type: 'number', min: 0, step: step || 1, value, placeholder: 'no limit', onChange: (e) => onChange(e.target.value) })
+  );
+}
+
+function Settings({ settings, onChange }) {
+  const set = (key) => (value) => onChange({ ...settings, [key]: value });
+  return h(
+    'section',
+    { className: 'card' },
+    h('h2', null, 'Compression settings'),
+    h(
+      'div',
+      { className: 'fields' },
+      h(NumberField, { id: 'image-max-width', label: 'Image max width', value: settings.imageMaxWidth, onChange: set('imageMaxWidth') }),
+      h(NumberField, { id: 'image-max-height', label: 'Image max height', value: settings.imageMaxHeight, onChange: set('imageMaxHeight') }),
+      h(NumberField, { id: 'video-max-width', label: 'Video max width', value: settings.videoMaxWidth, onChange: set('videoMaxWidth') }),
+      h(NumberField, { id: 'video-max-height', label: 'Video max height', value: settings.videoMaxHeight, onChange: set('videoMaxHeight') }),
+      h(NumberField, { id: 'max-duration', label: 'Video max length (s)', value: settings.maxDurationSec, onChange: set('maxDurationSec'), step: 0.5 }),
+      h(
+        'label',
+        { className: 'field', htmlFor: 'on-too-long' },
+        'Too-long video',
+        h(
+          'select',
+          { id: 'on-too-long', value: settings.onTooLong, onChange: (e) => set('onTooLong')(e.target.value) },
+          h('option', { value: 'reject' }, 'Reject'),
+          h('option', { value: 'trim' }, 'Trim to max length')
+        )
+      )
+    ),
+    h('p', { className: 'muted' }, 'Empty fields mean no limit. Sizes are a box: the output fits inside it and is never upscaled.')
+  );
+}
+
 function App() {
-  const [uploads, setUploads] = useState([]); // [{ cid, kind, mime }]
+  const [uploads, setUploads] = useState([]); // [{ cid, kind, mime, trimmed }]
+  const [settings, setSettings] = useState(INITIAL_SETTINGS);
+
+  // Memoized so MediaUploader's callbacks only change when a setting does.
+  const imageOptions = useMemo(
+    () => ({ maxWidth: numberOrNull(settings.imageMaxWidth), maxHeight: numberOrNull(settings.imageMaxHeight) }),
+    [settings.imageMaxWidth, settings.imageMaxHeight]
+  );
+  const videoOptions = useMemo(
+    () => ({
+      maxWidth: numberOrNull(settings.videoMaxWidth),
+      maxHeight: numberOrNull(settings.videoMaxHeight),
+      maxDurationSec: numberOrNull(settings.maxDurationSec),
+      onTooLong: settings.onTooLong,
+    }),
+    [settings.videoMaxWidth, settings.videoMaxHeight, settings.maxDurationSec, settings.onTooLong]
+  );
 
   const onUploaded = useCallback((cid, info) => {
     setUploads((prev) => (prev.some((u) => u.cid === cid) ? prev : [{ cid, ...info }, ...prev]));
@@ -49,6 +120,7 @@ function App() {
     null,
     h('h1', null, 'media-compressor React demo'),
     h('p', { className: 'backend' }, 'Backend: ', h('strong', null, backend.label)),
+    h(Settings, { settings, onChange: setSettings }),
     h(
       'section',
       { className: 'card' },
@@ -57,6 +129,8 @@ function App() {
         uploadMedia: backend.uploadMedia,
         fetchMedia: backend.fetchMedia,
         onUploaded,
+        imageOptions,
+        videoOptions,
       })
     ),
     h(
@@ -74,7 +148,7 @@ function App() {
                 { key: u.cid },
                 h(MediaViewer, { imageCid: u.cid, fetchMedia: backend.fetchMedia, alt: u.cid }),
                 h('code', null, u.cid),
-                h('span', { className: 'muted' }, ` ${u.mime}`)
+                h('span', { className: 'muted' }, ` ${u.mime}${u.trimmed ? ' (trimmed)' : ''}`)
               )
             )
           )

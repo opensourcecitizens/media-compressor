@@ -5,3 +5,5 @@ node_modules/*
 **/.claude/*
 AGENTS.md
 **/AGENTS.md
+**/react/demo/dist/
+**/react/demo/.env.local

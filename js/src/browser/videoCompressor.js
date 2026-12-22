@@ -29,7 +29,8 @@
 //
 // Plain <script src> global (window.BrowserVideoCompressor) — see
 // mediaDetect.js's header for why there's no module system in this
-// directory.
+// directory — plus module.exports = { BrowserVideoCompressor } for bundlers (see
+// the bottom of this file).
 
 (function (global) {
   // @ffmpeg/ffmpeg is pinned to 0.12.10 specifically, not just "whatever's
@@ -166,6 +167,50 @@
     });
   }
 
+  const ON_TOO_LONG = ['reject', 'trim'];
+
+  function positiveNumberOrNull(value, name) {
+    if (value == null) return null;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new TypeError(name + ' must be a positive number, got ' + JSON.stringify(value));
+    }
+    return value;
+  }
+
+  function tooLongError(durationSec, maxDurationSec) {
+    const error = new Error('video is ' + durationSec.toFixed(1) + 's, over the ' + maxDurationSec + 's limit');
+    error.code = 'VIDEO_TOO_LONG';
+    error.durationSec = durationSec;
+    error.maxDurationSec = maxDurationSec;
+    return error;
+  }
+
+  // Same rules as the Node videoCompressor.js's resolveTrim: returns the
+  // seconds to trim to, null to keep everything, or throws VIDEO_TOO_LONG.
+  function resolveTrim(probeInfo, opts) {
+    const maxDurationSec = positiveNumberOrNull(opts.maxDurationSec, 'maxDurationSec');
+    const onTooLong = opts.onTooLong || 'reject';
+    if (ON_TOO_LONG.indexOf(onTooLong) === -1) {
+      throw new TypeError('onTooLong must be one of ' + ON_TOO_LONG.join(', ') + ', got ' + JSON.stringify(onTooLong));
+    }
+    if (maxDurationSec == null || !(probeInfo.durationSec > maxDurationSec)) return null;
+    if (onTooLong === 'reject') throw tooLongError(probeInfo.durationSec, maxDurationSec);
+    return maxDurationSec;
+  }
+
+  // Fit-inside-a-box downscale, same filter as the Node videoCompressor.js:
+  // never upscales, keeps the aspect ratio, even dimensions for libx264.
+  function scaleFilter(maxWidth, maxHeight) {
+    if (maxWidth == null && maxHeight == null) return null;
+    const w = maxWidth != null ? 'min(iw,' + Math.floor(maxWidth) + ')' : 'iw';
+    const h = maxHeight != null ? 'min(ih,' + Math.floor(maxHeight) + ')' : 'ih';
+    return "scale='" + w + "':'" + h + "':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  }
+
+  function exceedsBox(probeInfo, maxWidth, maxHeight) {
+    return (maxWidth != null && probeInfo.width > maxWidth) || (maxHeight != null && probeInfo.height > maxHeight);
+  }
+
   function guessInputExt(file) {
     const m = /\.[a-z0-9]+$/i.exec(file.name || '');
     return m ? m[0] : '.mp4';
@@ -182,14 +227,41 @@
    * silent input with `-c:a aac` present exits 0 and simply produces no
    * audio stream, it does not error.
    *
-   * probeInfo: from probe() above — used only to decide whether to scale.
-   * opts: { crf=23, preset='veryfast', maxHeight=1080, onLog(message) }
-   * Returns { blob, mime, width, height, skipped, reason } — same shape as
+   * probeInfo: from probe() above. Optional: probed here if omitted and
+   * a size or length limit needs it.
+   * opts: { crf=23, preset='veryfast', onLog(message),
+   *         maxWidth, maxHeight     fit inside this box (either may be
+   *                                 omitted); never upscales
+   *         maxDurationSec          length limit in seconds
+   *         onTooLong='reject'      'reject': throw an Error with
+   *                                 code 'VIDEO_TOO_LONG' — checked before
+   *                                 ffmpeg.wasm is loaded; 'trim': keep the
+   *                                 first maxDurationSec
+   *         stripMetadata=true      drop container metadata (GPS location,
+   *                                 creation date, camera, chapters). When
+   *                                 the original is returned because the
+   *                                 encode wasn't smaller, it's re-packaged
+   *                                 (stream copy, no re-encode) without its
+   *                                 metadata. false keeps whatever ffmpeg
+   *                                 copies by default. }
+   * Returns { blob, mime, width, height, skipped, reason, trimmed,
+   * durationSec, metadataStripped } — blob through reason match
    * imageCompressor.js's compress(), so callers don't need to branch on
    * media kind to read the result.
    */
   async function compress(file, probeInfo, opts) {
     opts = opts || {};
+    const maxWidth = positiveNumberOrNull(opts.maxWidth, 'maxWidth');
+    const maxHeight = positiveNumberOrNull(opts.maxHeight, 'maxHeight');
+    const needsProbe = opts.maxDurationSec != null || maxWidth != null || maxHeight != null;
+    if (!probeInfo && needsProbe) probeInfo = await probe(file);
+    // Before getFfmpeg(): a rejected video never pays for the ~30MB download.
+    const trimToSec = probeInfo ? resolveTrim(probeInfo, opts) : null;
+    const resized = Boolean(probeInfo) && exceedsBox(probeInfo, maxWidth, maxHeight);
+
+    const stripMetadata = opts.stripMetadata !== false;
+    const metadataArgs = stripMetadata ? ['-map_metadata', '-1', '-map_chapters', '-1'] : [];
+
     const ffmpeg = await getFfmpeg();
     const fetchFile = global.FFmpegUtil.fetchFile;
     let removeLogListener = null;
@@ -201,14 +273,16 @@
 
     const inputName = 'input' + guessInputExt(file);
     const outputName = 'output.mp4';
+    const remuxName = 'stripped' + guessInputExt(file);
 
     try {
       await ffmpeg.writeFile(inputName, await fetchFile(file));
 
-      const args = ['-i', inputName, '-map_metadata', '-1'];
-      if (opts.maxHeight && probeInfo && probeInfo.height > opts.maxHeight) {
-        args.push('-vf', `scale=-2:${opts.maxHeight}`);
-      }
+      const args = ['-i', inputName].concat(metadataArgs);
+      const filter = scaleFilter(maxWidth, maxHeight);
+      if (filter) args.push('-vf', filter);
+      // Output-side -t: ffmpeg stops encoding at this point.
+      if (trimToSec != null) args.push('-t', String(trimToSec));
       args.push(
         '-c:v', 'libx264',
         '-preset', opts.preset || 'veryfast',
@@ -227,28 +301,45 @@
       const compressedBlob = new Blob([data.buffer], { type: 'video/mp4' });
 
       // Never ship a file bigger than the source — same rule
-      // imageCompressor.js applies, and lib/videoCompressor.js (the Node
-      // bulk-import path) applies server-side. Returned in the same shape
-      // as imageCompressor.js's compress() ({ blob, mime, width, height,
-      // skipped, reason }) rather than a bare Blob, so callers can treat
-      // either media kind identically.
-      if (compressedBlob.size >= file.size) {
+      // imageCompressor.js applies. Only when the source itself is
+      // acceptable, though: if it had to be resized or trimmed, returning
+      // it would break the caller's limits, so the encode wins even if
+      // bigger. Returned in the same shape as imageCompressor.js's
+      // compress() ({ blob, mime, width, height, skipped, reason }) rather
+      // than a bare Blob, so callers can treat either media kind identically.
+      const mustReencode = resized || trimToSec != null;
+      if (!mustReencode && compressedBlob.size >= file.size) {
+        let blob = file;
+        if (stripMetadata) {
+          const remuxExit = await ffmpeg.exec(['-i', inputName].concat(metadataArgs, ['-c', 'copy', remuxName]));
+          if (remuxExit !== 0) throw new Error(`ffmpeg.wasm exited ${remuxExit} removing metadata from the original`);
+          blob = new Blob([(await ffmpeg.readFile(remuxName)).buffer], { type: file.type || 'video/mp4' });
+        }
         return {
-          blob: file,
+          blob: blob,
           mime: file.type || null,
           width: probeInfo && probeInfo.width,
           height: probeInfo && probeInfo.height,
           skipped: true,
           reason: 'compressed-not-smaller',
+          trimmed: false,
+          durationSec: probeInfo ? probeInfo.durationSec : null,
+          metadataStripped: stripMetadata,
         };
       }
+      // Report the output's real size/length (scaling and trimming change
+      // both), read the same cheap way as probe(); fall back to estimates.
+      const outInfo = await probe(compressedBlob).catch(() => null);
       return {
         blob: compressedBlob,
         mime: 'video/mp4',
-        width: probeInfo && probeInfo.width,
-        height: probeInfo && probeInfo.height,
+        width: outInfo ? outInfo.width : probeInfo && probeInfo.width,
+        height: outInfo ? outInfo.height : probeInfo && probeInfo.height,
         skipped: false,
         reason: null,
+        trimmed: trimToSec != null,
+        durationSec: outInfo ? outInfo.durationSec : trimToSec != null ? trimToSec : probeInfo ? probeInfo.durationSec : null,
+        metadataStripped: stripMetadata,
       };
     } finally {
       if (removeLogListener) removeLogListener();
@@ -257,8 +348,17 @@
       // error from the try block above.
       await ffmpeg.deleteFile(inputName).catch(() => {});
       await ffmpeg.deleteFile(outputName).catch(() => {});
+      await ffmpeg.deleteFile(remuxName).catch(() => {});
     }
   }
 
-  global.BrowserVideoCompressor = { probe: probe, compress: compress };
+  const BrowserVideoCompressor = { probe: probe, compress: compress };
+  global.BrowserVideoCompressor = BrowserVideoCompressor;
+
+  // Also exported via module.exports, as { BrowserVideoCompressor }, for
+  // bundler-based code — same reasoning as mediaDetect.js's export. A
+  // no-op when loaded as a plain <script src>.
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { BrowserVideoCompressor: BrowserVideoCompressor };
+  }
 })(typeof window !== 'undefined' ? window : this);
